@@ -1,0 +1,1 @@
+{"name":"stavenote_bad_type","source":"stavenote_tests.js invalid type throws","ops":[["new","n","StaveNote",{"keys":["c/4","e/4","g/4"],"duration":"2Z"}]],"calls":[],"measures":[],"probes":[],"error":"Invalid note initialization object: {\"keys\":[\"c/4\",\"e/4\",\"g/4\"],\"duration\":\"2Z\"}"}

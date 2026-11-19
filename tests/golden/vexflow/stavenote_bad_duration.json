@@ -1,0 +1,1 @@
+{"name":"stavenote_bad_duration","source":"stavenote_tests.js invalid duration throws","ops":[["new","n","StaveNote",{"keys":["c/4","e/4","g/4"],"duration":"8.7dddm"}]],"calls":[],"measures":[],"probes":[],"error":"The provided duration is not valid: 7"}

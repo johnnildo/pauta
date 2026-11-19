@@ -121,12 +121,19 @@ Chrome and writes `tests/golden/vexflow/<case>.json` (committed). Text calibrati
   signature), RecordingContext and the golden runner (48 cases, all matching).
 - 18-Nov-2026: pauta-engrave stave level: repetitions, sections, tempos, texts, voltas, stave
   connectors, multi-measure rests, tab staves; debug raster backend (`raster` feature) and
-  `tools/golden/compare-png.sh`. 83 golden cases, all matching. `multimeasurerest.rs` reads the
-  whole-rest metrics from the tables until `notehead.rs` exists (`TODO(port)`).
+  `tools/golden/compare-png.sh`. `multimeasurerest.rs` reads the whole-rest metrics from the
+  tables until `notehead.rs` exists (`TODO(port)`).
+- 18-Nov-2026: pauta-engrave notes and formatting: tickable, note, stemmablenote, stavenote,
+  notehead, stem, modifier, modifiercontext, tickcontext, voice, formatter, dot, accidental,
+  ghostnote, gracenote (the note). 64 golden cases (`tools/golden/cases/notes.mjs`), all matching.
 
 ## Known engrave mismatches
 
-Cases or behaviours of pauta-engrave that do not match the original, with the cause.
+Cases or behaviours of pauta-engrave that do not match the original, with the cause. No golden
+case mismatches. Divergences that no golden shows:
 
-- None in the stave-level classes (`staves.mjs` cases and the five stave cases of
-  `vexflow-cases.mjs`).
+- Reading a note position through `&Vf` formats an unformatted stave on a copy (JS formats the
+  stave itself on the first `getNoteStartX`). The mutating entry points that reach
+  `getAbsoluteX` first in JS (`Note::draw`, `Voice::draw`, `Voice::get_bounding_box`) format the
+  real stave beforehand, so ids match in every VexFlow/OSMD flow; only a caller that reads a
+  position of a note on a never-formatted stave and then adds stave modifiers would differ.

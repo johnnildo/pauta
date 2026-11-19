@@ -127,7 +127,7 @@ The rules above hold; these add what VexFlow's object model needs. The stave sid
   `&Vf`/`&mut Vf`: StaveTie, Curve, StaveConnector, TextBracket, PedalMarking,
   MultiMeasureRest, Formatter, TabTie, TabSlide.
 - Owned by their parent: stave modifiers by their `Stave` (`stave.modifiers`;
-  `get_modifiers` returns indices into it), NoteHeads and the Stem by their note, Glyphs by
+  `get_modifiers` returns indices into it), NoteHeads (`StaveNote::note_heads`) and the Stem by their note, Glyphs by
   whoever built them.
 - JS back pointers (`this.stave`, `this.note`, `this.tickContext`, ...) become ids
   (`Option<StaveId>`, ...). Where the owner calls into what it owns, it passes itself instead:
@@ -141,7 +141,7 @@ The rules above hold; these add what VexFlow's object model needs. The stave sid
 - One struct per hierarchy, with the shared fields flat plus a `kind` enum of boxed subclass
   payloads:
   - `note::Note { element, <tickable.js, note.js, stemmablenote.js fields>, kind: NoteKind }`,
-    `NoteKind::{Stave, Tab, Ghost, Clef}`. A GraceNote is `NoteKind::Stave` whose `StaveNote`
+    `NoteKind::{Stave, NoteHead, Tab, Ghost, Clef}`. A GraceNote is `NoteKind::Stave` whose `StaveNote`
     carries `gracenote::GraceNote` data.
   - `modifier::Modifier { element, <modifier.js fields>, kind: ModifierKind }` with one variant
     per note modifier (Accidental, Dot, Articulation, Ornament, Annotation, Tremolo,
@@ -213,6 +213,79 @@ an `Element`: it would draw ids.
 - Errors: `throw new Vex.RERR` becomes `vex::Result` where OSMD or VexFlow catches it or bad
   input is plausible (key, duration and time-spec parsing, `Voice::add_tickable` "Too many
   ticks"); otherwise `panic!` naming the JS file and condition.
+
+### Notes, modifiers and formatting
+
+The note core (`note.rs`, `tickable.rs`, `stemmablenote.rs`, `stavenote.rs`, `notehead.rs`,
+`stem.rs`, `modifier.rs`, `modifiercontext.rs`, `tickcontext.rs`, `voice.rs`, `formatter.rs`,
+`dot.rs`, `accidental.rs`) is the worked example for everything that hangs off notes.
+
+- **Method shapes.** On `Note`: reads only the note → `&self` (`get_glyph_width`,
+  `get_stem_extents`); reads linked objects → `&self, vf: &Vf` (`get_absolute_x`, `get_x`,
+  `get_metrics`, `get_bounding_box`, `get_stem_x`, `get_modifier_start_xy`); changes linked
+  objects → `Note::name(vf: &mut Vf, id: NoteId, ..)` (`set_stave`, `pre_format`,
+  `set_stem_direction`, `add_modifier`, `draw`). Subclass methods take the whole note:
+  `StaveNote::get_note_head_bounds(note: &Note, vf: &Vf)`, `StaveNote::set_key_style(note: &mut
+  Note, ..)`. Virtual JS methods dispatch in the base fn (`Note::get_category`, `is_rest`,
+  `pre_format`, `draw`, `get_stem_extension` for GraceNote, ...).
+- **Note and its stave at once.** `Note::split_mut(vf, id) -> (&mut Note, Option<&Stave>)`
+  borrows both; `*_with(&mut self, .., stave: Option<&Stave>)` variants (`set_stave_with`,
+  `reset_with`, `set_stem_direction_with`) are what constructors and split borrows call.
+- **Stave formatting.** JS formats a stave lazily on the first `getNoteStartX`; reads through
+  `&Vf` use `note::stave_note_start_x(&Stave)` (formats a copy if needed, keeping the Element id
+  counter). Mutating entry points that call `getAbsoluteX` first in JS call
+  `Note::format_stave(vf, id)` before, so the real stave is formatted (and its ids drawn) when JS
+  does it. Do the same in new draw code that starts with `getAbsoluteX`.
+- **NoteHeads** are `Note`s (`NoteKind::NoteHead`): free-standing ones live in `Vf::notes`
+  (VexFlow's tests put them in voices); a StaveNote's own heads are in
+  `StaveNote::note_heads: Vec<Note>` (OSMD's `note_heads[i]`; never preformatted, no tick
+  context, so `NoteHead::get_absolute_x(head, None)`). The Stem is `Note::stem: Option<Stem>`.
+- **Modifier → note → stave.** `vf[m].note: Option<NoteId>`, `vf[m].index: Option<usize>` (key
+  index); the note's stave is `vf[note].stave`, its x `vf[note].get_absolute_x(vf)`, its ys
+  `vf[note].ys`; where a modifier starts: `vf[note].get_modifier_start_xy(vf, position, index,
+  force_flag_right)`. `Note::add_modifier(vf, note, modifier, index)` is JS `addModifier` of
+  both Note `(modifier, index)` and StaveNote `(index, modifier)`; it calls
+  `Modifier::set_note(vf, m, note)` (dispatch: Dot and Accidental shrink on grace notes).
+- **A modifier kind** (Articulation, Annotation, ...): payload struct in its module with
+  `pub const CATEGORY`; `Kind::new(..) -> Modifier` (create the Element first:
+  `Modifier::new_base("Type", kind)`, or `Element::with_type` + `Modifier::from_parts` when the
+  constructor builds glyphs before the payload exists); `Kind::format(vf: &mut Vf, modifiers:
+  &[ModifierId], mc: ModifierContextId) -> bool` is JS `static format(modifiers, state, context)`
+  with `state` = `vf[mc].state` (read and write it there, as JS shares the object); `Kind::draw(vf:
+  &mut Vf, id: ModifierId, ctx: &mut dyn RenderContext) -> vex::Result<()>`. The stubs already
+  have these signatures and are wired into `ModifierContext::pre_format` (`PREFORMAT`, JS order),
+  `Modifier::get_category` and `Modifier::draw`; also add an arm to `Modifier::get_width` /
+  `Modifier::set_note` if the kind overrides them. Modifier base setters (`set_x_shift`,
+  `set_position`, `set_text_line`, ...) are `&mut self` on `Modifier`.
+- **ModifierContext** keeps notes and modifiers apart: `notes: Vec<(&str, Vec<NoteId>)>`
+  (StaveNotes add themselves, category `stavenotes`), `modifiers: Vec<(&str, Vec<ModifierId>)>`;
+  `get_modifiers(category)` / `get_notes(category)` return slices (empty for JS `undefined`).
+  `ModifierContext::add_modifier(vf, mc, m)` / `add_note(vf, mc, n)`.
+- **TickContext** (`Vf::tick_contexts`) holds `tickables: Vec<NoteId>`; `get_x()`,
+  `get_extra_px(&self, vf)`, `TickContext::add_tickable(vf, tc, note)`, `pre_format(vf, tc)`.
+- **Voice / Formatter usage** (as OSMD does it):
+  ```rust
+  let v = vf.add_voice(Voice::new(VoiceTime { num_beats: 3.0, beat_value: 4.0, resolution: tables::RESOLUTION }));
+  vf[v].set_mode(Mode::Soft);
+  Voice::add_tickables(&mut vf, v, &notes)?;
+  let mut f = Formatter::new();
+  f.join_voices(&mut vf, &[v_treble])?;          // once per stave
+  let w = f.pre_calculate_min_total_width(&mut vf, Some(&all_voices))?;
+  f.format_to_stave(&mut vf, &all_voices, stave, FormatOptions { align_rests: true, stave: None })?;
+  Voice::draw(&mut vf, v_treble, ctx, Some(stave))?;
+  ```
+  `FormatOptions::stave` is JS `options.stave` (set it to post-format, as `FormatAndDraw` does);
+  `formatToStave` does not set it. OSMD's `mvoice.ticksUsed = mvoice.totalTicks` is
+  `vf[v].ticks_used = vf[v].total_ticks` (no later mutation depends on the aliasing).
+- **Fields OSMD pokes** are public: `StaveNote::{stagger_same_whole_notes, padding_right,
+  ledger_line_style, flag_style, note_heads}`, `NoteHead::{note_type, glyph_code}`,
+  `Note::{x_shift, render_options, render_flag, flag, beam}`. Styles: `Note::set_style` (StaveNote
+  styles heads and stem too), `StaveNote::{set_key_style, set_stem_style, set_flag_style,
+  set_ledger_line_style}`.
+- **Not ported yet** (stubs with the signatures the core calls): `Beam::{post_format,
+  apply_and_get_beams, draw, ...}`, `Tuplet::{get_note_count, get_notes_occupied}`,
+  `GraceNoteGroup::get_grace_notes`, the `format`/`draw` of the other modifier kinds, TabNote and
+  ClefNote arms of the Note dispatch (`todo!()`), `Formatter::format_and_draw_tab`.
 
 ### Golden cases
 

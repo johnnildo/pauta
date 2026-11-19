@@ -10,6 +10,7 @@
 
 mod ctx_ops;
 mod flow_ops;
+mod note_ops;
 mod stave_ops;
 mod staves_ops;
 
@@ -23,7 +24,7 @@ use pauta_engrave::glyph::Glyph;
 use pauta_engrave::recording_context::{Arg, Call, RecordingContext};
 use pauta_engrave::stavemodifier::{StaveModifier, StaveModifierKind};
 use pauta_engrave::vex::{RuntimeError, js_number_to_string};
-use pauta_engrave::vf::{BeamId, ModifierId, NoteId, StaveId, TupletId, Vf, VoiceId};
+use pauta_engrave::vf::{BeamId, ModifierContextId, ModifierId, NoteId, StaveId, TickContextId, TupletId, Vf, VoiceId};
 use serde_json::Value;
 
 /// A value in the interpreter: plain JSON, or a reference to a port object.
@@ -51,6 +52,10 @@ pub enum Val {
     Voice(VoiceId),
     Beam(BeamId),
     Tuplet(TupletId),
+    TickContext(TickContextId),
+    ModifierContext(ModifierContextId),
+    /// `note.note_heads[i]` of a StaveNote (heads are owned by their note).
+    OwnedNoteHead(NoteId, usize),
     /// Any other port object owned by the case (formatter, tie, connector, ...), with its JS
     /// class name.
     Host(&'static str, Rc<RefCell<Box<dyn Any>>>),
@@ -87,11 +92,11 @@ pub type Getter = fn(&mut Env, &Val, &str) -> Option<OpResult>;
 pub type Setter = fn(&mut Env, &Val, &str, &Val) -> Option<Result<(), OpError>>;
 pub type Constant = fn(&str) -> Option<Val>;
 
-pub const CONSTRUCTORS: &[Construct] = &[stave_ops::construct, flow_ops::construct, staves_ops::construct];
-pub const CALLS: &[Method] = &[ctx_ops::call, staves_ops::call, stave_ops::call, flow_ops::call];
-pub const GETTERS: &[Getter] = &[staves_ops::get, stave_ops::get, flow_ops::get];
-pub const SETTERS: &[Setter] = &[staves_ops::set, stave_ops::set];
-pub const CONSTANTS: &[Constant] = &[stave_ops::constant, staves_ops::constant];
+pub const CONSTRUCTORS: &[Construct] = &[stave_ops::construct, flow_ops::construct, staves_ops::construct, note_ops::construct];
+pub const CALLS: &[Method] = &[ctx_ops::call, staves_ops::call, stave_ops::call, flow_ops::call, note_ops::call];
+pub const GETTERS: &[Getter] = &[staves_ops::get, stave_ops::get, flow_ops::get, note_ops::get];
+pub const SETTERS: &[Setter] = &[staves_ops::set, stave_ops::set, note_ops::set];
+pub const CONSTANTS: &[Constant] = &[stave_ops::constant, staves_ops::constant, note_ops::constant];
 
 impl Val {
     pub fn num(&self) -> Result<f64, OpError> {
@@ -157,6 +162,9 @@ impl Val {
             Val::Voice(_) => "Voice".into(),
             Val::Beam(_) => "Beam".into(),
             Val::Tuplet(_) => "Tuplet".into(),
+            Val::TickContext(_) => "TickContext".into(),
+            Val::ModifierContext(_) => "ModifierContext".into(),
+            Val::OwnedNoteHead(..) => "NoteHead".into(),
             Val::Host(c, _) => c.to_string(),
         }
     }
@@ -192,6 +200,9 @@ impl Env {
                 Arg::Str(format!("<{}>", rc.borrow().as_ref().map_or("StaveModifier", stave_modifier_class)))
             }
             Val::Ctx => Arg::Str("<SVGContext>".into()),
+            // The JS class name is the element's type attribute.
+            Val::Note(n) => Arg::Str(format!("<{}>", self.vf[*n].element.attrs.type_)),
+            Val::Modifier(m) => Arg::Str(format!("<{}>", self.vf[*m].element.attrs.type_)),
             other => Arg::Str(format!("<{}>", other.describe())),
         }
     }
