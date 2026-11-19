@@ -8,12 +8,13 @@
 //! flow runs without VexFlow. The graphical sheet the calculator holds in OSMD is an
 //! argument; `rules` are `g.sheet.rules`. The static `symbolFactory` is the module
 //! `vex_flow::vex_flow_graphical_symbol_factory`, the static `TextMeasurer` is
-//! `GraphicalMusicSheet::text_measurer`; `transposeCalculator` and `stafflineNoteCalculator`
-//! (unset by default / VexFlow) are not ported.
+//! `GraphicalMusicSheet::text_measurer`; `transposeCalculator` is the `transpose_calculator`
+//! field (unset by default); `stafflineNoteCalculator` (VexFlow) is a pair of `PHASE B` hooks.
 //!
 //! OSMD exceptions nothing catches (`updateInRange` on an inverted range) panic here.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use crate::common::data_objects::{Fraction, PointF2D};
 use crate::common::enums::{FontStyles, TextAlignmentEnum};
@@ -34,6 +35,7 @@ use crate::musical_score::graphical::music_system_builder::MusicSystemBuilder;
 use crate::musical_score::graphical::octave_shift_params::OctaveShiftParams;
 use crate::musical_score::graphical::sky_bottom_line_calculator::SkyBottomLineCalculator;
 use crate::musical_score::graphical::staff_line::StaffLine;
+use crate::musical_score::interfaces::ITransposeCalculator;
 use crate::musical_score::ix::*;
 use crate::musical_score::label::Label;
 use crate::musical_score::voice_data::Articulation;
@@ -57,6 +59,9 @@ pub struct MusicSheetCalculator {
     /// `dynamicExpressionMap: Map<number, BoundingBox>`, keyed by [`map_key`] of the timestamp's
     /// real value (insertion order).
     pub dynamic_expression_map: indexmap::IndexMap<u64, BoundingBoxIx>,
+    /// OSMD's static `MusicSheetCalculator.transposeCalculator`: unset unless a transpose plugin
+    /// is installed (`osmd.TransposeCalculator`).
+    pub transpose_calculator: Option<Rc<dyn ITransposeCalculator>>,
 }
 
 /// A JS `Map` number key: `-0` is `0`, every `NaN` is the same key.
@@ -2352,5 +2357,2442 @@ mod tests {
         }
         calc.calculate_tuplet_numbers(&mut g);
         assert_eq!(rendered_numbers(&g), vec![false; 4]);
+    }
+}
+
+/// `MusicSheetCalculator.ts` from `handleVoiceEntry` to the end (lines 2131-3974).
+mod part2 {
+    use super::MusicSheetCalculator;
+    use crate::common::data_objects::fraction::js_round;
+    use crate::common::data_objects::{Fraction, PointF2D};
+    use crate::common::enums::TextAlignmentEnum;
+    use crate::common::js::{js_max, js_min};
+    use crate::musical_score::graphical::accidental_calculator::AccidentalCalculator;
+    use crate::musical_score::graphical::bounding_box::ColDirEnum;
+    use crate::musical_score::graphical::graphical_label::GraphicalLabel;
+    use crate::musical_score::graphical::graphical_line::GraphicalLine;
+    use crate::musical_score::graphical::graphical_measure::GraphicalMeasure;
+    use crate::musical_score::graphical::graphical_music_sheet::GraphicalMusicSheet;
+    use crate::musical_score::graphical::graphical_note::GraphicalNote;
+    use crate::musical_score::graphical::graphical_object::GraphicalObjectRef;
+    use crate::musical_score::graphical::graphical_staff_entry::GraphicalStaffEntry;
+    use crate::musical_score::graphical::ix::*;
+    use crate::musical_score::graphical::octave_shift_params::OctaveShiftParams;
+    use crate::musical_score::graphical::sky_bottom_line_calculator::SkyBottomLineCalculator;
+    use crate::musical_score::graphical::vex_flow::vex_flow_graphical_symbol_factory as symbol_factory;
+    use crate::musical_score::ix::*;
+    use crate::musical_score::label::Label;
+    use crate::musical_score::voice_data::expressions::{OctaveEnum, PlacementEnum};
+    use crate::musical_score::voice_data::instructions::clef_instruction::{ClefEnum, ClefInstruction, MidiInstrument};
+    use crate::musical_score::voice_data::instructions::key_instruction::KeyInstruction;
+    use crate::musical_score::voice_data::instructions::repetition_instruction::{
+        AlignmentType, RepetitionInstruction, RepetitionInstructionEnum,
+    };
+    use crate::musical_score::voice_data::instructions::technical_instruction::TechnicalInstructionType;
+    use crate::musical_score::voice_data::notehead::NoteHeadShape;
+    use crate::musical_score::voice_data::voice_entry::StemDirectionType;
+    use crate::musical_score::voice_data::{
+        Note, SourceStaffEntry, VerticalSourceStaffEntryContainer, Voice, VoiceEntry,
+    };
+    use crate::open_sheet_music_display::osmd_options::FillEmptyMeasuresWithWholeRests;
+
+    /// The debug form of the transpose plugin (so the calculator stays `Debug`).
+    impl std::fmt::Debug for dyn crate::musical_score::interfaces::ITransposeCalculator {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("ITransposeCalculator")
+        }
+    }
+
+    /// `Number.MAX_SAFE_INTEGER`.
+    const MAX_SAFE_INTEGER: f64 = 9007199254740991.0;
+
+    fn instrument_is_percussion(g: &GraphicalMusicSheet, staff: StaffIx) -> bool {
+        let instrument = g.sheet.staff(staff).parent_instrument;
+        g.sheet.instrument(instrument).midi_instrument_id() == Some(MidiInstrument::Percussion)
+    }
+
+    fn label_box(g: &GraphicalMusicSheet, label: GraphicalLabelIx) -> BoundingBoxIx {
+        g[label].position_and_shape
+    }
+
+    /// The parent staff line of a staff entry's measure.
+    fn staff_line_of(g: &GraphicalMusicSheet, gse: GraphicalStaffEntryIx) -> Option<StaffLineIx> {
+        g[g[gse].parent_measure].parent_staff_line
+    }
+
+    fn rel(g: &GraphicalMusicSheet, bb: BoundingBoxIx) -> PointF2D {
+        g.boxes[bb].relative_position()
+    }
+
+    impl MusicSheetCalculator {
+        #[allow(clippy::too_many_arguments)]
+        pub fn handle_voice_entry(
+            &mut self,
+            g: &mut GraphicalMusicSheet,
+            voice_entry: VoiceEntryIx,
+            graphical_staff_entry: GraphicalStaffEntryIx,
+            accidental_calculator: &mut AccidentalCalculator,
+            open_lyric_words: &mut Vec<LyricsWordIx>,
+            active_clef: &ClefInstruction,
+            open_tuplets: &mut Vec<TupletIx>,
+            open_beams: &mut Vec<BeamIx>,
+            octave_shift_value: OctaveEnum,
+            staff_index: usize,
+            linked_notes: Option<&[NoteIx]>,
+            source_staff_entry: Option<SourceStaffEntryIx>,
+        ) -> OctaveEnum {
+            let _ = staff_index;
+            let ve = g.sheet.voice_entry(voice_entry);
+            if ve.stem_direction_xml != StemDirectionType::Undefined && g.sheet.rules.set_wanted_stem_direction_by_xml {
+                let xml = ve.stem_direction_xml;
+                g.sheet.voice_entry_mut(voice_entry).wanted_stem_direction = xml;
+            } else {
+                Self::calculate_stem_direction_from_voices(g, voice_entry);
+            }
+            let gve = GraphicalStaffEntry::find_or_create_graphical_voice_entry(g, graphical_staff_entry, voice_entry);
+            g[gve].octave_shift_value = Some(octave_shift_value);
+            let tab_staff_entry = g[graphical_staff_entry].tab_staff_entry;
+            let graphical_tab_voice_entry = tab_staff_entry
+                .map(|tse| GraphicalStaffEntry::find_or_create_graphical_voice_entry(g, tse, voice_entry));
+
+            let notes = g.sheet.voice_entry(voice_entry).notes.clone();
+            let is_grace = g.sheet.voice_entry(voice_entry).is_grace;
+            for note in notes {
+                if let Some(sse) = source_staff_entry
+                    && g.sheet.source_staff_entry(sse).staff_entry_link.is_some()
+                    && let Some(linked) = linked_notes
+                    && linked.contains(&note)
+                {
+                    continue;
+                }
+                let graphical_note = if is_grace {
+                    symbol_factory::create_grace_note(g, note, gve, active_clef.clone(), octave_shift_value)
+                } else {
+                    let gn = symbol_factory::create_note(g, note, gve, active_clef.clone(), octave_shift_value, None);
+                    Self::staffline_note_calculator_track_note(g, gn);
+                    gn
+                };
+                if g.sheet.note(note).pitch.is_some() {
+                    self.check_note_for_accidental(
+                        g,
+                        graphical_note,
+                        accidental_calculator,
+                        active_clef,
+                        octave_shift_value,
+                    );
+                }
+                let bb = g[graphical_note].position_and_shape;
+                Self::reset_y_position_for_lead_sheet(g, bb);
+                GraphicalStaffEntry::add_graphical_note_to_list_at_correct_y_position(g, gve, graphical_note);
+                g.boxes.calculate_bounding_box(bb, None);
+                if !g.lead_sheet {
+                    let n = g.sheet.note(note);
+                    let (beam, tuplet, print_object, is_tab) = (n.beam, n.tuplet, n.print_object, n.tab.is_some());
+                    if let Some(beam) = beam
+                        && print_object
+                        && (!is_tab || g.sheet.rules.tab_beams_rendered)
+                    {
+                        self.handle_beam(g, graphical_note, beam, open_beams);
+                    }
+                    if let Some(tuplet) = tuplet
+                        && print_object
+                    {
+                        self.handle_tuplet(g, graphical_note, tuplet, open_tuplets);
+                    }
+                }
+
+                if let (Some(tab_gve), Some(tse)) = (graphical_tab_voice_entry, tab_staff_entry) {
+                    let graphical_tab_note =
+                        symbol_factory::create_note(g, note, tab_gve, active_clef.clone(), octave_shift_value, None);
+                    let _ = tse;
+                    GraphicalStaffEntry::add_graphical_note_to_list_at_correct_y_position(
+                        g,
+                        tab_gve,
+                        graphical_tab_note,
+                    );
+                    let tbb = g[graphical_tab_note].position_and_shape;
+                    g.boxes.calculate_bounding_box(tbb, None);
+                    if !g.lead_sheet
+                        && let Some(tuplet) = g.sheet.note(note).tuplet
+                    {
+                        self.handle_tuplet(g, graphical_tab_note, tuplet, open_tuplets);
+                    }
+                }
+            }
+            let ve = g.sheet.voice_entry(voice_entry);
+            if !ve.articulations.is_empty() {
+                let articulations = ve.articulations.clone();
+                self.handle_voice_entry_articulations(g, &articulations, voice_entry, graphical_staff_entry);
+            }
+            let ve = g.sheet.voice_entry(voice_entry);
+            if !ve.technical_instructions.is_empty() {
+                let technical_instructions = ve.technical_instructions.clone();
+                self.handle_voice_entry_technical_instructions(
+                    g,
+                    &technical_instructions,
+                    voice_entry,
+                    graphical_staff_entry,
+                );
+            }
+            if !g.sheet.voice_entry(voice_entry).lyrics_entries.is_empty() {
+                self.handle_voice_entry_lyrics(g, voice_entry, graphical_staff_entry, open_lyric_words);
+            }
+            if let Some(ornament_container) = g.sheet.voice_entry(voice_entry).ornament_container.clone() {
+                self.handle_voice_entry_ornaments(g, &ornament_container, voice_entry, graphical_staff_entry);
+            }
+            octave_shift_value
+        }
+
+        /// `MusicSheetCalculator.stafflineNoteCalculator.trackNote(graphicalNote)`.
+        pub fn staffline_note_calculator_track_note(_g: &mut GraphicalMusicSheet, _graphical_note: GraphicalNoteIx) {
+            // PHASE B: VexflowStafflineNoteCalculator.trackNote (records the note's pitch per staff for
+            // the percussion one-line layout)
+        }
+
+        /// `MusicSheetCalculator.stafflineNoteCalculator.getStafflineUniquePositionCount(staffIndex)`.
+        /// NaN until phase B, so the percussion one-line cutoff only applies with cutoff -1.
+        pub fn staffline_note_calculator_get_staffline_unique_position_count(
+            _g: &GraphicalMusicSheet,
+            _staff_index: usize,
+        ) -> f64 {
+            // PHASE B: VexflowStafflineNoteCalculator.getStafflineUniquePositionCount
+            f64::NAN
+        }
+
+        pub fn reset_y_position_for_lead_sheet(g: &mut GraphicalMusicSheet, psi: BoundingBoxIx) {
+            if g.lead_sheet {
+                let x = g.boxes[psi].relative_position().x;
+                g.boxes[psi].set_relative_position(PointF2D::new(x, 0.0));
+            }
+        }
+
+        pub fn layout_voice_entries(
+            &mut self,
+            g: &mut GraphicalMusicSheet,
+            graphical_staff_entry: GraphicalStaffEntryIx,
+            staff_index: usize,
+        ) {
+            let _ = staff_index;
+            let bb = g[graphical_staff_entry].position_and_shape;
+            g.boxes[bb].set_relative_position(PointF2D::new(0.0, 0.0));
+            if !g.lead_sheet {
+                let gves = g[graphical_staff_entry].graphical_voice_entries.clone();
+                for gve in gves {
+                    let mut graphical_notes = g[gve].notes.clone();
+                    if graphical_notes.is_empty() {
+                        continue;
+                    }
+                    let first = g.sheet.note(g[graphical_notes[0]].source_note);
+                    let voice_entry = first.voice_entry;
+                    let has_pitched_note = first.pitch.is_some();
+                    self.layout_voice_entry(
+                        g,
+                        voice_entry,
+                        &mut graphical_notes,
+                        graphical_staff_entry,
+                        has_pitched_note,
+                    );
+                    // ALIAS: OSMD passes `gve.notes` itself, so element replacements land in the entry
+                    g[gve].notes = graphical_notes;
+                }
+            }
+        }
+
+        pub fn max_instr_name_label_length(&mut self, g: &mut GraphicalMusicSheet) -> f64 {
+            let mut max_label_length: f64 = 0.0;
+            for i in 0..g.sheet.instruments.len() {
+                let instrument = &g.sheet.instruments[i];
+                let first_voice_visible = instrument.voices.first().is_some_and(|&v| g.sheet.voice(v).visible);
+                if instrument.name_label.print && !instrument.voices.is_empty() && first_voice_visible {
+                    let mut rendered_label = instrument.name_label.clone();
+                    if !g.sheet.rules.render_part_names {
+                        rendered_label = Label::new("", rendered_label.text_alignment, rendered_label.font, true);
+                    }
+                    let height = g.sheet.rules.instrument_label_text_height;
+                    let graphical_label =
+                        GraphicalLabel::create(g, rendered_label, height, TextAlignmentEnum::LeftCenter, None);
+                    GraphicalLabel::set_label_position_and_shape_borders(g, graphical_label);
+                    let width = g.boxes[label_box(g, graphical_label)].margin_size().width;
+                    max_label_length = js_max(max_label_length, width);
+                }
+            }
+            if !g.sheet.rules.render_part_names {
+                return 0.0;
+            }
+            max_label_length
+        }
+
+        pub fn calculate_sheet_label_bounding_boxes(&mut self, g: &mut GraphicalMusicSheet) {
+            let default_color_title = g.sheet.rules.default_color_title.clone();
+            let rules = &g.sheet.rules;
+            let specs = [
+                (g.sheet.title.clone(), rules.render_title, rules.sheet_title_height, TextAlignmentEnum::CenterBottom),
+                (
+                    g.sheet.subtitle.clone(),
+                    rules.render_subtitle,
+                    rules.sheet_subtitle_height,
+                    TextAlignmentEnum::CenterCenter,
+                ),
+                (
+                    g.sheet.composer.clone(),
+                    rules.render_composer,
+                    rules.sheet_composer_height,
+                    TextAlignmentEnum::RightCenter,
+                ),
+                (
+                    g.sheet.lyricist.clone(),
+                    rules.render_lyricist,
+                    rules.sheet_author_height,
+                    TextAlignmentEnum::LeftCenter,
+                ),
+                (
+                    g.sheet.copyright.clone(),
+                    rules.render_copyright,
+                    rules.sheet_copyright_height,
+                    TextAlignmentEnum::CenterBottom,
+                ),
+            ];
+            for (i, (label, render, height, alignment)) in specs.into_iter().enumerate() {
+                let result = match label {
+                    Some(label) if render => {
+                        let graphical_label = GraphicalLabel::create(g, label, height, alignment, None);
+                        g[graphical_label].label.is_credit_label = true;
+                        g[graphical_label].label.color_default = default_color_title.clone();
+                        Some(Some(graphical_label))
+                    }
+                    _ if !render => Some(None),
+                    _ => None,
+                };
+                let Some(value) = result else { continue };
+                match i {
+                    0 => g.title = value,
+                    1 => g.subtitle = value,
+                    2 => g.composer = value,
+                    3 => g.lyricist = value,
+                    _ => g.copyright = value,
+                }
+                if let Some(graphical_label) = value {
+                    GraphicalLabel::set_label_position_and_shape_borders(g, graphical_label);
+                }
+            }
+        }
+
+        pub fn check_measures_for_whole_rest_notes(&mut self, g: &mut GraphicalMusicSheet) {
+            for system in self.music_systems.clone() {
+                for staff_line in g[system].staff_lines.clone() {
+                    for measure in g[staff_line].measures.clone() {
+                        if g[measure].staff_entries.len() == 1 {
+                            let gse = g[measure].staff_entries[0];
+                            let gves = &g[gse].graphical_voice_entries;
+                            if !gves.is_empty() && g[gves[0]].notes.len() == 1 {
+                                let graphical_note = g[gves[0]].notes[0];
+                                let note = g.sheet.note(g[graphical_note].source_note);
+                                if note.pitch.is_none() && Fraction::of(1.0, 2.0).lt(&note.length) {
+                                    self.layout_measure_with_whole_rest(g, graphical_note, gse, measure);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        pub fn optimize_rest_note_placement(
+            &mut self,
+            g: &mut GraphicalMusicSheet,
+            graphical_staff_entry: GraphicalStaffEntryIx,
+            measure: GraphicalMeasureIx,
+        ) {
+            let gves = g[graphical_staff_entry].graphical_voice_entries.clone();
+            if gves.is_empty() {
+                return;
+            }
+            let voice1_notes = g[gves[0]].notes.clone();
+            if voice1_notes.is_empty() {
+                return;
+            }
+            let voice1_note1 = voice1_notes[0];
+            let is_rest = |g: &GraphicalMusicSheet, n: GraphicalNoteIx| g.sheet.note(g[n].source_note).is_rest();
+            let voice1_note1_is_rest = is_rest(g, voice1_note1);
+            let entries = g[measure].staff_entries.clone();
+            if gves.len() == 2 {
+                let mut voice2_note1_is_rest = false;
+                if let Some(&voice2_note1) = g[gves[1]].notes.first() {
+                    voice2_note1_is_rest = is_rest(g, voice2_note1);
+                }
+                if voice1_note1_is_rest && voice2_note1_is_rest {
+                    self.calculate_two_rest_notes_placement_with_collision_detection(g, graphical_staff_entry);
+                } else if voice1_note1_is_rest || voice2_note1_is_rest {
+                    self.calculate_rest_note_placement_with_collision_detection_from_graphical_note(
+                        g,
+                        graphical_staff_entry,
+                    );
+                }
+            } else if voice1_note1_is_rest
+                && entries.first() != Some(&graphical_staff_entry)
+                && entries.last() != Some(&graphical_staff_entry)
+            {
+                let staff_entry_index =
+                    entries.iter().position(|&e| e == graphical_staff_entry).expect("staff entry in its measure");
+                let previous_staff_entry = entries[staff_entry_index - 1];
+                let next_staff_entry = entries[staff_entry_index + 1];
+                if g[previous_staff_entry].graphical_voice_entries.len() == 1 {
+                    let pgve = g[previous_staff_entry].graphical_voice_entries[0];
+                    let previous_note =
+                        *g[pgve].notes.first().expect("optimizeRestNotePlacement: undefined previousNote");
+                    let previous_beam = g.sheet.note(g[previous_note].source_note).beam;
+                    if previous_beam.is_some() && g[next_staff_entry].graphical_voice_entries.len() == 1 {
+                        let ngve = g[next_staff_entry].graphical_voice_entries[0];
+                        let next_note = *g[ngve].notes.first().expect("optimizeRestNotePlacement: undefined nextNote");
+                        let next_beam = g.sheet.note(g[next_note].source_note).beam;
+                        if next_beam.is_some() && previous_beam == next_beam {
+                            self.calculate_rest_note_placement_within_graphical_beam(
+                                g,
+                                graphical_staff_entry,
+                                voice1_note1,
+                                previous_note,
+                                next_staff_entry,
+                                next_note,
+                            );
+                            let bb = g[graphical_staff_entry].position_and_shape;
+                            g.boxes.calculate_bounding_box(bb, None);
+                        }
+                    }
+                }
+            }
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        pub fn get_relative_position_in_staff_line_from_timestamp(
+            &self,
+            g: &GraphicalMusicSheet,
+            timestamp: Fraction,
+            vertical_index: usize,
+            staff_line: StaffLineIx,
+            multi_staff_instrument: bool,
+            first_visible_measure_relative_x: f64,
+            use_left_staff_entry_border: bool,
+        ) -> PointF2D {
+            let mut relative = PointF2D::default();
+            let num_entries = g.vertical_graphical_staff_entry_containers.len() as f64;
+            let index = g.get_interpolated_index_in_vertical_containers(timestamp);
+            let left_index = js_min(index.floor(), num_entries - 1.0);
+            let right_index = js_min(index.ceil(), num_entries - 1.0);
+            if left_index < 0.0 {
+                return relative;
+            }
+            let left_staff_entry = self.get_first_left_not_null_staff_entry_from_container(
+                g,
+                left_index as usize,
+                vertical_index,
+                multi_staff_instrument,
+            );
+            let right_staff_entry = self.get_first_right_not_null_staff_entry_from_container(
+                g,
+                right_index as usize,
+                vertical_index,
+                multi_staff_instrument,
+            );
+            if let (Some(left), Some(right)) = (left_staff_entry, right_staff_entry) {
+                let left_bb = g[left].position_and_shape;
+                let right_bb = g[right].position_and_shape;
+                let left_measure_bb = g[g[left].parent_measure].position_and_shape;
+                let right_measure_bb = g[g[right].parent_measure].position_and_shape;
+                let mut measure_relative_x = rel(g, left_measure_bb).x;
+                if first_visible_measure_relative_x > 0.0 {
+                    measure_relative_x = first_visible_measure_relative_x;
+                }
+                let mut left_x = rel(g, left_bb).x + measure_relative_x;
+                let mut right_x = rel(g, right_bb).x + rel(g, right_measure_bb).x;
+                let right_ts = GraphicalStaffEntry::get_absolute_timestamp(g, right);
+                let left_ts = GraphicalStaffEntry::get_absolute_timestamp(g, left);
+                let end_after_right_staff_entry = timestamp.real_value() > right_ts.real_value();
+                if first_visible_measure_relative_x > 0.0 {
+                    right_x = rel(g, right_bb).x + measure_relative_x;
+                } else if use_left_staff_entry_border
+                    && (left_ts.real_value() == timestamp.real_value() || end_after_right_staff_entry)
+                {
+                    left_x = rel(g, left_bb).x + g.boxes[left_bb].border_left() + measure_relative_x;
+                    right_x = left_x;
+                }
+                let mut timestamp_quotient = 0.0;
+                if left != right {
+                    let left_difference = Fraction::minus(timestamp, left_ts);
+                    timestamp_quotient = left_difference.real_value() / Fraction::minus(right_ts, left_ts).real_value();
+                }
+                let left_line = staff_line_of(g, left);
+                if left_line != staff_line_of(g, right) {
+                    let staff_line_bb = g[staff_line].position_and_shape;
+                    if left_line == Some(staff_line) {
+                        right_x = g.boxes[staff_line_bb].size().width;
+                    } else {
+                        left_x = rel(g, staff_line_bb).x;
+                    }
+                }
+                relative = PointF2D::new(left_x + (right_x - left_x) * timestamp_quotient, 0.0);
+            }
+            relative
+        }
+
+        pub fn get_relative_x_position_from_timestamp(&self, g: &GraphicalMusicSheet, timestamp: Fraction) -> f64 {
+            let num_entries = g.vertical_graphical_staff_entry_containers.len() as f64;
+            let index = g.get_interpolated_index_in_vertical_containers(timestamp);
+            let discrete_index = js_max(0.0, js_min(js_round(index), num_entries - 1.0));
+            let container = g.vertical_graphical_staff_entry_containers[discrete_index as usize];
+            let gse = g[container]
+                .get_first_non_null_staff_entry()
+                .expect("getRelativeXPositionFromTimestamp: container without staff entry");
+            rel(g, g[gse].position_and_shape).x + rel(g, g[g[gse].parent_measure].position_and_shape).x
+        }
+
+        pub fn calculate_page_labels(&mut self, g: &mut GraphicalMusicSheet, page: GraphicalMusicPageIx) {
+            let page_bb = g[page].position_and_shape;
+            let ignore_measures = |o: GraphicalObjectRef| matches!(o, GraphicalObjectRef::Measure(_));
+            if g.sheet.rules.render_single_horizontal_staffline {
+                g.boxes.calculate_bounding_box(page_bb, Some(&ignore_measures));
+                g.sheet.page_width = g.boxes[page_bb].size().width;
+            }
+
+            let mut first_system_absolute_top_margin = 10.0;
+            let mut last_system_absolute_bottom_margin = -1.0;
+            if let (Some(&first), Some(&last)) = (g[page].music_systems.first(), g[page].music_systems.last()) {
+                let fb = g[first].position_and_shape;
+                first_system_absolute_top_margin = rel(g, fb).y + g.boxes[fb].border_top();
+                let lb = g[last].position_and_shape;
+                last_system_absolute_bottom_margin = rel(g, lb).y + g.boxes[lb].border_bottom();
+            }
+            let title = g.title;
+            if let Some(title) = title
+                && g.sheet.rules.render_title
+            {
+                let bb = label_box(g, title);
+                g.boxes.set_parent(bb, page_bb);
+                let mut relative = PointF2D::new(
+                    g.sheet.page_width / 2.0,
+                    g.sheet.rules.title_top_distance + g.sheet.rules.sheet_title_height,
+                );
+                if g.sheet.rules.render_single_horizontal_staffline {
+                    relative.x = js_max(relative.x, g.boxes[bb].size().width);
+                }
+                g.boxes[bb].set_relative_position(relative);
+                g[page].labels.push(title);
+            }
+            if let Some(subtitle) = g.subtitle
+                && g.sheet.rules.render_title
+                && g.sheet.rules.render_subtitle
+            {
+                let bb = label_box(g, subtitle);
+                g.boxes.set_parent(bb, page_bb);
+                let mut relative = PointF2D::new(g.sheet.page_width / 2.0, 0.0);
+                if g.sheet.rules.render_single_horizontal_staffline {
+                    let title =
+                        title.expect("calculatePageLabels: subtitle without title (undefined.PositionAndShape)");
+                    relative.x = rel(g, label_box(g, title)).x;
+                }
+                let rules = &g.sheet.rules;
+                relative.y = rules.title_top_distance
+                    + rules.sheet_title_height
+                    + rules.sheet_minimum_distance_between_title_and_subtitle;
+                if let Some(lines) = g[subtitle].text_lines.as_ref().map(Vec::len)
+                    && lines > 1
+                {
+                    let lines = lines as f64;
+                    relative.y += g.boxes[bb].border_bottom() * (lines - 1.0) / lines;
+                }
+                g.boxes[bb].set_relative_position(relative);
+                g[page].labels.push(subtitle);
+            }
+            let mut composer_relative_y: Option<f64> = None;
+            if let Some(composer) = g.composer
+                && g.sheet.rules.render_composer
+            {
+                let bb = label_box(g, composer);
+                g.boxes.set_parent(bb, page_bb);
+                GraphicalLabel::set_label_position_and_shape_borders(g, composer);
+                let mut relative = PointF2D::new(
+                    g.sheet.page_width - g.sheet.rules.page_right_margin,
+                    first_system_absolute_top_margin,
+                );
+                relative.y -= g.sheet.rules.system_composer_distance;
+                if let Some(lines) = g[composer].text_lines.as_ref().map(Vec::len)
+                    && lines > 1
+                {
+                    let lines = lines as f64;
+                    relative.y -= g.boxes[bb].border_bottom() * (lines - 1.0) / lines;
+                }
+                composer_relative_y = Some(relative.y);
+                g.boxes[bb].set_relative_position(relative);
+                g[page].labels.push(composer);
+            }
+            if let Some(lyricist) = g.lyricist
+                && g.sheet.rules.render_lyricist
+            {
+                let bb = label_box(g, lyricist);
+                g.boxes.set_parent(bb, page_bb);
+                GraphicalLabel::set_label_position_and_shape_borders(g, lyricist);
+                let mut relative = PointF2D::new(g.sheet.rules.page_left_margin, first_system_absolute_top_margin);
+                relative.y -= g.sheet.rules.system_lyricist_distance;
+                relative.y += g.boxes[bb].border_bottom();
+                relative.y = js_min(relative.y, composer_relative_y.unwrap_or(MAX_SAFE_INTEGER));
+                g.boxes[bb].set_relative_position(relative);
+                g[page].labels.push(lyricist);
+            }
+            if let Some(copyright) = g.copyright
+                && g.sheet.rules.render_copyright
+            {
+                let bb = label_box(g, copyright);
+                g.boxes.set_parent(bb, page_bb);
+                GraphicalLabel::set_label_position_and_shape_borders(g, copyright);
+                let mut relative = PointF2D::new(
+                    g.boxes[page_bb].size().width / 2.0,
+                    last_system_absolute_bottom_margin + g.sheet.rules.sheet_copyright_margin,
+                );
+                relative.y -= g.boxes[bb].border_top();
+                g.boxes[bb].set_relative_position(relative);
+                g[page].labels.push(copyright);
+            }
+            if g.sheet.rules.render_single_horizontal_staffline {
+                g.boxes.calculate_bounding_box(page_bb, Some(&ignore_measures));
+                g.sheet.page_width = g.boxes[page_bb].size().width;
+            }
+        }
+
+        pub fn create_graphical_ties(&mut self, g: &mut GraphicalMusicSheet) {
+            for measure_index in 0..g.sheet.source_measures.len() {
+                let source_measure = &g.sheet.source_measures[measure_index];
+                let complete_number_of_staves = source_measure.complete_number_of_staves();
+                let containers = source_measure.vertical_source_staff_entry_containers.clone();
+                for staff_index in 0..complete_number_of_staves {
+                    for &container in &containers {
+                        let Some(source_staff_entry) =
+                            g.sheet.vertical_container(container).staff_entries.get(staff_index).copied().flatten()
+                        else {
+                            continue;
+                        };
+                        let start_staff_entry = g.find_graphical_staff_entry_from_measure_list(
+                            staff_index,
+                            measure_index,
+                            source_staff_entry,
+                        );
+                        if let Some(start) = start_staff_entry {
+                            // don't duplicate ties when calling render() again
+                            g[start].graphical_ties.clear();
+                            g[start].ties.clear();
+                        }
+                        let voice_entries = g.sheet.source_staff_entry(source_staff_entry).voice_entries.clone();
+                        for voice_entry in voice_entries {
+                            let notes = g.sheet.voice_entry(voice_entry).notes.clone();
+                            for note in notes {
+                                if let Some(tie) = g.sheet.note(note).tie {
+                                    if g.sheet.tie(tie).notes.last() == Some(&note) {
+                                        continue;
+                                    }
+                                    // OSMD's check for an already handled tie only `continue`s its own
+                                    // inner loop, so it has no effect.
+                                    self.handle_tie(g, tie, start_staff_entry, staff_index, measure_index);
+                                }
+                            }
+                        }
+                        self.set_tie_directions(g, start_staff_entry);
+                    }
+                }
+            }
+        }
+
+        fn handle_tie(
+            &mut self,
+            g: &mut GraphicalMusicSheet,
+            tie: TieIx,
+            start_graphical_staff_entry: Option<GraphicalStaffEntryIx>,
+            _staff_index: usize,
+            _measure_index: usize,
+        ) {
+            let Some(start_graphical_staff_entry) = start_graphical_staff_entry else {
+                return;
+            };
+            g[start_graphical_staff_entry].ties.push(tie);
+            let mut start_gse = start_graphical_staff_entry;
+            let tie_notes = g.sheet.tie(tie).notes.clone();
+            for i in 1..tie_notes.len() {
+                let start_note = GraphicalStaffEntry::find_tie_graphical_note_from_note(g, start_gse, tie_notes[i - 1]);
+                let parent = g.sheet.note(tie_notes[i]).parent_staff_entry.expect("tie note without ParentStaffEntry");
+                let Some(end_gse) = g.get_graphical_from_source_staff_entry(parent) else {
+                    continue;
+                };
+                let end_note = GraphicalStaffEntry::find_tie_graphical_note_from_note(g, end_gse, tie_notes[i]);
+                if let (Some(start_note), Some(end_note)) = (start_note, end_note) {
+                    if !g.sheet.note(g[start_note].source_note).print_object
+                        || !g.sheet.note(g[end_note].source_note).print_object
+                    {
+                        continue;
+                    }
+                    let graphical_tie =
+                        self.create_graphical_tie(g, tie, start_gse, Some(end_gse), Some(start_note), Some(end_note));
+                    g[start_gse].graphical_ties.push(graphical_tie);
+                    // OSMD's inverted check: only pushes entries that are already in the list
+                    if self.staff_entries_with_graphical_ties.contains(&start_gse) {
+                        self.staff_entries_with_graphical_ties.push(start_gse);
+                    }
+                }
+                start_gse = end_gse;
+            }
+        }
+
+        fn set_tie_directions(&mut self, g: &mut GraphicalMusicSheet, staff_entry: Option<GraphicalStaffEntryIx>) {
+            let Some(staff_entry) = staff_entry else {
+                return;
+            };
+            let ties = g[staff_entry].ties.clone();
+            if ties.len() == 1 {
+                let tie = ties[0];
+                if g.sheet.tie(tie).tie_direction == PlacementEnum::NotYetDefined {
+                    let first = g.sheet.tie(tie).notes[0];
+                    let voice = g.sheet.voice_entry(g.sheet.note(first).voice_entry).parent_voice;
+                    let voice_id = g.sheet.voice(voice).voice_id();
+                    if voice_id == 2.0 || voice_id == 6.0 {
+                        g.sheet.tie_mut(tie).tie_direction = PlacementEnum::Below;
+                    }
+                }
+            }
+            if ties.len() > 1 {
+                let half_tone = |g: &GraphicalMusicSheet, n: NoteIx| {
+                    g.sheet.note(n).pitch.as_ref().expect("setTieDirections: tie note without Pitch").get_half_tone()
+                };
+                let mut highest_note: Option<NoteIx> = None;
+                for &tie in &ties {
+                    let tie_note = g.sheet.tie(tie).notes[0];
+                    if highest_note.is_none_or(|h| half_tone(g, tie_note) > half_tone(g, h)) {
+                        highest_note = Some(tie_note);
+                    }
+                }
+                for &tie in &ties {
+                    if g.sheet.tie(tie).tie_direction == PlacementEnum::NotYetDefined {
+                        let first = g.sheet.tie(tie).notes[0];
+                        g.sheet.tie_mut(tie).tie_direction =
+                            if Some(first) == highest_note { PlacementEnum::Above } else { PlacementEnum::Below };
+                    }
+                }
+            }
+        }
+
+        pub fn create_accidental_calculators(&mut self, g: &mut GraphicalMusicSheet) -> Vec<AccidentalCalculator> {
+            let mut accidental_calculators = Vec::new();
+            if let Some(first_source_measure) = g.sheet.get_first_source_measure() {
+                let transpose_halftones = g.sheet.transpose;
+                let staves = g.sheet.source_measure(first_source_measure).complete_number_of_staves();
+                for i in 0..staves {
+                    let mut accidental_calculator = AccidentalCalculator::new();
+                    accidental_calculator.transpose = Some(transpose_halftones);
+                    let first_entries = &g.sheet.source_measure(first_source_measure).first_instructions_staff_entries;
+                    if let Some(Some(entry)) = first_entries.get(i).copied() {
+                        for &instruction in &g.sheet.source_staff_entry(entry).instructions.clone() {
+                            if let Some(original_key) = g.sheet.instruction(instruction).key() {
+                                // a fresh key from keyTypeOriginal, so a previous transposition is undone (#1383)
+                                let mut key = KeyInstruction::new(original_key.key_type_original, original_key.mode());
+                                let staff_is_percussion =
+                                    g.sheet.staves.get(i).is_some_and(|&s| instrument_is_percussion(g, s));
+                                if transpose_halftones != 0.0
+                                    && !staff_is_percussion
+                                    && let Some(calc) = self.transpose_calculator.as_deref()
+                                {
+                                    calc.transpose_key(&mut key, transpose_halftones);
+                                }
+                                accidental_calculator.set_active_key_instruction(key);
+                            }
+                        }
+                    }
+                    accidental_calculators.push(accidental_calculator);
+                }
+            }
+            accidental_calculators
+        }
+
+        pub fn calculate_vertical_containers_list(&mut self, g: &mut GraphicalMusicSheet) {
+            let number_of_entries = g.measure_list[0].len();
+            for i in 0..g.measure_list.len() {
+                for j in 0..number_of_entries {
+                    let Some(measure) = g.measure_list[i].get(j).copied().flatten() else {
+                        continue;
+                    };
+                    for graphical_staff_entry in g[measure].staff_entries.clone() {
+                        let ts = GraphicalStaffEntry::get_absolute_timestamp(g, graphical_staff_entry);
+                        if let Some(vertical_container) = g.get_or_create_vertical_container(ts) {
+                            let entries = &mut g[vertical_container].staff_entries;
+                            if entries.len() <= j {
+                                entries.resize(j + 1, None);
+                            }
+                            entries[j] = Some(graphical_staff_entry);
+                            g[graphical_staff_entry].parent_vertical_container = Some(vertical_container);
+                        }
+                    }
+                }
+            }
+        }
+
+        pub fn set_indices_to_vertical_graphical_containers(&mut self, g: &mut GraphicalMusicSheet) {
+            for i in 0..g.vertical_graphical_staff_entry_containers.len() {
+                let c = g.vertical_graphical_staff_entry_containers[i];
+                g[c].index = Some(i);
+            }
+        }
+
+        /// Writes `SourceMeasure.allRests` and `VerticalMeasureList` (`g.vertical_measure_lists`).
+        pub fn create_graphical_measures_for_source_measure(
+            &mut self,
+            g: &mut GraphicalMusicSheet,
+            source_measure: SourceMeasureIx,
+            accidental_calculators: &mut [AccidentalCalculator],
+            open_lyric_words: &mut Vec<LyricsWordIx>,
+            open_octave_shifts: &mut Vec<Option<OctaveShiftParams>>,
+            active_clefs: &mut [ClefInstruction],
+        ) -> Vec<Option<GraphicalMeasureIx>> {
+            self.init_graphical_measures_creation(g);
+            let mut vertical_measure_list = Vec::new();
+            let mut open_beams: Vec<BeamIx> = Vec::new();
+            let mut open_tuplets: Vec<TupletIx> = Vec::new();
+            let mut staff_entry_links: Vec<StaffEntryLinkIx> = Vec::new();
+            let mut rest_in_all_graphical_measures = true;
+            let staves = g.sheet.source_measure(source_measure).complete_number_of_staves();
+            #[allow(clippy::needless_range_loop)]
+            for staff_index in 0..staves {
+                let measure = self.create_graphical_measure(
+                    g,
+                    source_measure,
+                    &mut open_tuplets,
+                    &mut open_beams,
+                    &mut accidental_calculators[staff_index],
+                    active_clefs,
+                    open_octave_shifts,
+                    open_lyric_words,
+                    staff_index,
+                    &mut staff_entry_links,
+                );
+                rest_in_all_graphical_measures = rest_in_all_graphical_measures
+                    && g[measure.expect("createGraphicalMeasuresForSourceMeasure: undefined.hasOnlyRests")]
+                        .has_only_rests;
+                vertical_measure_list.push(measure);
+            }
+            g.sheet.source_measure_mut(source_measure).all_rests = rest_in_all_graphical_measures;
+            let index = source_measure.ix();
+            if g.vertical_measure_lists.len() <= index {
+                g.vertical_measure_lists.resize(index + 1, Vec::new());
+            }
+            g.vertical_measure_lists[index] = vertical_measure_list.clone();
+            vertical_measure_list
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        fn create_graphical_measure(
+            &mut self,
+            g: &mut GraphicalMusicSheet,
+            source_measure: SourceMeasureIx,
+            open_tuplets: &mut Vec<TupletIx>,
+            open_beams: &mut Vec<BeamIx>,
+            accidental_calculator: &mut AccidentalCalculator,
+            active_clefs: &mut [ClefInstruction],
+            open_octave_shifts: &mut Vec<Option<OctaveShiftParams>>,
+            open_lyric_words: &mut Vec<LyricsWordIx>,
+            staff_index: usize,
+            staff_entry_links: &mut [StaffEntryLinkIx],
+        ) -> Option<GraphicalMeasureIx> {
+            let staff = g.sheet.get_staff_from_index(staff_index).expect("createGraphicalMeasure: no staff");
+            let sm = g.sheet.source_measure(source_measure);
+            let measure = if active_clefs[staff_index].clef_type() == ClefEnum::Tab || g.sheet.staff(staff).is_tab {
+                g.sheet.staff_mut(staff).is_tab = true;
+                symbol_factory::create_tab_staff_measure(g, source_measure, staff)
+            } else if sm.multiple_rest_measures.is_some_and(|n| n != 0.0 && !n.is_nan())
+                && g.sheet.rules.render_multiple_rest_measures
+            {
+                symbol_factory::create_multi_rest_measure(g, source_measure, staff, None)
+            } else if sm.multiple_rest_measure_number > 1 {
+                return None;
+            } else {
+                symbol_factory::create_graphical_measure(g, source_measure, staff, false)
+            };
+            g[measure].has_error = g.sheet.source_measure(source_measure).get_error_in_measure(staff_index);
+            if let Some(Some(entry)) =
+                g.sheet.source_measure(source_measure).first_instructions_staff_entries.get(staff_index).copied()
+            {
+                for instruction in g.sheet.source_staff_entry(entry).instructions.clone() {
+                    let Some(original) = g.sheet.instruction(instruction).key() else { continue };
+                    let mut key = KeyInstruction::new(original.key_type_original, original.mode());
+                    let transpose_halftones = GraphicalMeasure::get_transposed_halftones(g, measure);
+                    let parent_staff = g[measure].parent_staff.expect("measure without ParentStaff");
+                    if transpose_halftones != 0.0
+                        && !instrument_is_percussion(g, parent_staff)
+                        && let Some(calc) = self.transpose_calculator.as_deref()
+                    {
+                        calc.transpose_key(&mut key, transpose_halftones);
+                    }
+                    accidental_calculator.set_active_key_instruction(key);
+                }
+            }
+            // octave shifts starting here, or ending here after starting in an earlier measure
+            let mut octave_shifts: Vec<MultiExpressionIx> = Vec::new();
+            let expressions = g.sheet.source_measure(source_measure).staff_linked_expressions[staff_index].clone();
+            for &multi_expression in &expressions {
+                let me = g.sheet.multi_expression(multi_expression);
+                let target_octave_shift = me.octave_shift_start.or(me.octave_shift_end);
+                if let Some(open_octave_shift) = target_octave_shift {
+                    octave_shifts.push(multi_expression);
+                    let os = g.sheet.octave_shift(open_octave_shift);
+                    let absolute_end = match os.end_multi_expression {
+                        Some(end) => g.sheet.multi_expression(end).absolute_timestamp(&g.sheet),
+                        None => {
+                            let sm = g.sheet.source_measure(source_measure);
+                            Fraction::plus(sm.absolute_timestamp, sm.duration)
+                        }
+                    };
+                    let start = os.start_multi_expression.expect("octave shift without ParentStartMultiExpression");
+                    let absolute_start = g.sheet.multi_expression(start).absolute_timestamp(&g.sheet);
+                    if open_octave_shifts.len() <= staff_index {
+                        open_octave_shifts.resize(staff_index + 1, None);
+                    }
+                    open_octave_shifts[staff_index] =
+                        Some(OctaveShiftParams::new(open_octave_shift, absolute_start, absolute_end));
+                }
+            }
+            let containers = g.sheet.source_measure(source_measure).vertical_source_staff_entry_containers.clone();
+            for (entry_index, &container) in containers.iter().enumerate() {
+                let Some(source_staff_entry) =
+                    g.sheet.vertical_container(container).staff_entries.get(staff_index).copied().flatten()
+                else {
+                    continue;
+                };
+                for instruction in g.sheet.source_staff_entry(source_staff_entry).instructions.clone() {
+                    if let Some(clef) = g.sheet.instruction(instruction).clef()
+                        && active_clefs[staff_index].clef_type() != ClefEnum::Tab
+                    {
+                        // a TAB clef stays, or the tab measure would look like a classical one (#1592)
+                        active_clefs[staff_index] = clef.clone();
+                    }
+                }
+                let graphical_staff_entry = symbol_factory::create_staff_entry(g, source_staff_entry, measure);
+                if entry_index < g[measure].staff_entries.len() {
+                    // a staff entry was inserted here already (from a tie)
+                    GraphicalMeasure::add_graphical_staff_entry_at_timestamp(g, measure, Some(graphical_staff_entry));
+                } else {
+                    g[measure].add_graphical_staff_entry(graphical_staff_entry);
+                }
+
+                let mut linked_notes: Vec<NoteIx> = Vec::new();
+                if g.sheet.source_staff_entry(source_staff_entry).staff_entry_link.is_some() {
+                    SourceStaffEntry::find_linked_notes(&g.sheet, source_staff_entry, &mut linked_notes);
+                    self.handle_staff_entry_link(g, graphical_staff_entry, staff_entry_links);
+                }
+                let sse_ts = g
+                    .sheet
+                    .source_staff_entry(source_staff_entry)
+                    .absolute_timestamp(&g.sheet)
+                    .expect("source staff entry without AbsoluteTimestamp");
+                let mut octave_shift_value = OctaveEnum::None;
+                if let Some(Some(open)) = open_octave_shifts.get(staff_index)
+                    && open.get_absolute_start_timestamp.lte(&sse_ts)
+                    && sse_ts.lte(&open.get_absolute_end_timestamp)
+                {
+                    octave_shift_value = g.sheet.octave_shift(open.get_open_octave_shift).octave_value;
+                }
+                if octave_shift_value == OctaveEnum::None {
+                    for &octave_shift in &octave_shifts {
+                        let me = g.sheet.multi_expression(octave_shift);
+                        let Some(target) = me.octave_shift_start.or(me.octave_shift_end) else { continue };
+                        let os = g.sheet.octave_shift(target);
+                        let starts_before = os
+                            .start_multi_expression
+                            .is_some_and(|s| g.sheet.multi_expression(s).absolute_timestamp(&g.sheet).lte(&sse_ts));
+                        let ends_before = os
+                            .end_multi_expression
+                            .is_some_and(|e| g.sheet.multi_expression(e).absolute_timestamp(&g.sheet).lt(&sse_ts));
+                        if starts_before && !ends_before {
+                            octave_shift_value = os.octave_value;
+                            break;
+                        }
+                    }
+                }
+                for voice_entry in g.sheet.source_staff_entry(source_staff_entry).voice_entries.clone() {
+                    let active_clef = active_clefs[staff_index].clone();
+                    octave_shift_value = self.handle_voice_entry(
+                        g,
+                        voice_entry,
+                        graphical_staff_entry,
+                        accidental_calculator,
+                        open_lyric_words,
+                        &active_clef,
+                        open_tuplets,
+                        open_beams,
+                        octave_shift_value,
+                        staff_index,
+                        Some(&linked_notes),
+                        Some(source_staff_entry),
+                    );
+                }
+                for instruction in g.sheet.source_staff_entry(source_staff_entry).instructions.clone() {
+                    if let Some(clef) = g.sheet.instruction(instruction).clef() {
+                        let clef = clef.clone();
+                        symbol_factory::create_in_staff_clef(g, graphical_staff_entry, &clef);
+                        break;
+                    }
+                }
+                let sse = g.sheet.source_staff_entry(source_staff_entry);
+                if g.sheet.rules.render_chord_symbols && !sse.chord_symbol_containers.is_empty() {
+                    let staff = sse.parent_staff.expect("source staff entry without ParentStaff");
+                    let instrument = g.sheet.staff(staff).parent_instrument;
+                    g.sheet.instrument_mut(instrument).has_chord_symbols = true;
+                    let key = accidental_calculator.active_key_instruction().cloned();
+                    let transpose = g.sheet.transpose;
+                    symbol_factory::create_chord_symbols(
+                        g,
+                        source_staff_entry,
+                        graphical_staff_entry,
+                        key.as_ref(),
+                        transpose,
+                    );
+                }
+            }
+
+            accidental_calculator.do_calculations_at_end_of_measure();
+            if let Some(Some(last_staff_entry)) =
+                g.sheet.source_measure(source_measure).last_instructions_staff_entries.get(staff_index).copied()
+            {
+                for instruction in g.sheet.source_staff_entry(last_staff_entry).instructions.clone() {
+                    if let Some(clef) = g.sheet.instruction(instruction).clef()
+                        && active_clefs[staff_index].clef_type() != ClefEnum::Tab
+                    {
+                        active_clefs[staff_index] = clef.clone();
+                    }
+                }
+            }
+            for &multi_expression in &expressions {
+                let end = g.sheet.multi_expression(multi_expression).octave_shift_end;
+                if let Some(end) = end
+                    && let Some(Some(open)) = open_octave_shifts.get(staff_index)
+                    && end == open.get_open_octave_shift
+                {
+                    open_octave_shifts[staff_index] = None;
+                }
+            }
+            // stem directions of beam notes at the end of the measure (e.g. beams with grace notes)
+            for staff_entry in g[measure].staff_entries.clone() {
+                for voice_entry in g[staff_entry].graphical_voice_entries.clone() {
+                    let parent = g[voice_entry].parent_voice_entry;
+                    Self::set_beam_notes_wanted_stem_directions(g, parent);
+                }
+            }
+            let fill = g.sheet.rules.fill_empty_measures_with_whole_rest;
+            if fill != FillEmptyMeasuresWithWholeRests::No && g[measure].staff_entries.is_empty() {
+                self.fill_empty_measure_with_whole_rest(g, measure, source_measure, staff, fill);
+            }
+
+            g[measure].has_only_rests = true;
+            for graphical_staff_entry in g[measure].staff_entries.clone() {
+                let has_only_rests = GraphicalStaffEntry::has_only_rests(g, graphical_staff_entry);
+                g[measure].has_only_rests = has_only_rests;
+                if !has_only_rests {
+                    break;
+                }
+            }
+            Some(measure)
+        }
+
+        /// The `FillEmptyMeasuresWithWholeRest` part of `createGraphicalMeasure`: creates model
+        /// objects (staff entry, voice entry, whole-measure rest, and a voice if the staff has none).
+        fn fill_empty_measure_with_whole_rest(
+            &mut self,
+            g: &mut GraphicalMusicSheet,
+            measure: GraphicalMeasureIx,
+            source_measure: SourceMeasureIx,
+            staff: StaffIx,
+            fill: FillEmptyMeasuresWithWholeRests,
+        ) {
+            let parent_source_measure = g[measure].parent_source_measure.expect("measure without parentSourceMeasure");
+            let psm = g.sheet.source_measure(parent_source_measure);
+            let container = VerticalSourceStaffEntryContainer::new(
+                parent_source_measure,
+                psm.absolute_timestamp,
+                psm.complete_number_of_staves(),
+            );
+            let container = g.sheet.push_vertical_container(container);
+            let source_staff_entry =
+                g.sheet.push_source_staff_entry(SourceStaffEntry::new(Some(container), Some(staff)));
+            if g.sheet.staff(staff).voices.is_empty() {
+                // the MusicXML voice ids are unknown here; only happens for an empty first measure
+                let instrument =
+                    g.sheet.staff(g[measure].parent_staff.expect("measure without ParentStaff")).parent_instrument;
+                let new_voice = g.sheet.push_voice(Voice::new(instrument, -1.0));
+                g.sheet.staff_mut(staff).voices.push(new_voice);
+            }
+            let voice = g.sheet.staff(staff).voices[0];
+            let voice_entry = VoiceEntry::create(
+                &mut g.sheet,
+                Fraction::of(0.0, 1.0),
+                voice,
+                Some(source_staff_entry),
+                false,
+                false,
+                false,
+            );
+            let sm = g.sheet.source_measure(source_measure);
+            let mut duration = sm.duration;
+            if duration.real_value() == 0.0 {
+                duration = sm.active_time_signature.expect("createGraphicalMeasure: ActiveTimeSignature undefined");
+            }
+            let mut note = Note::new(voice_entry, Some(source_staff_entry), duration, None, source_measure, true);
+            note.is_whole_measure_rest = true;
+            note.print_object = fill == FillEmptyMeasuresWithWholeRests::YesVisible;
+            let note = g.sheet.push_note(note);
+            g.sheet.voice_entry_mut(voice_entry).notes.push(note);
+            let graphical_staff_entry = symbol_factory::create_staff_entry(g, source_staff_entry, measure);
+            g[measure].add_graphical_staff_entry(graphical_staff_entry);
+            g[graphical_staff_entry].rel_in_measure_timestamp = Some(g.sheet.voice_entry(voice_entry).timestamp);
+            let gve = symbol_factory::create_voice_entry(g, voice_entry, graphical_staff_entry);
+            g[graphical_staff_entry].graphical_voice_entries.push(gve);
+            let graphical_note =
+                symbol_factory::create_note(g, note, gve, ClefInstruction::default(), OctaveEnum::None, None);
+            Self::staffline_note_calculator_track_note(g, graphical_note);
+            g[gve].notes.push(graphical_note);
+        }
+
+        /// Writes `Note.TransposedPitch` and `Note.halfTone` (the transposed half tone).
+        fn check_note_for_accidental(
+            &mut self,
+            g: &mut GraphicalMusicSheet,
+            graphical_note: GraphicalNoteIx,
+            accidental_calculator: &mut AccidentalCalculator,
+            active_clef: &ClefInstruction,
+            octave_enum: OctaveEnum,
+        ) {
+            let source_note = g[graphical_note].source_note;
+            let mut pitch = g.sheet.note(source_note).pitch.clone();
+            let gse =
+                g[g[graphical_note].parent_voice_entry].parent_staff_entry.expect("voice entry without staff entry");
+            let transpose_halftones = GraphicalMeasure::get_transposed_halftones(g, g[gse].parent_measure);
+            let note_staff = g.sheet.note(source_note).parent_staff(&g.sheet).expect("note without ParentStaff");
+            if transpose_halftones != 0.0 && !instrument_is_percussion(g, note_staff) {
+                pitch = GraphicalNote::transpose(
+                    g,
+                    graphical_note,
+                    accidental_calculator.active_key_instruction(),
+                    active_clef,
+                    transpose_halftones,
+                    octave_enum,
+                    self.transpose_calculator.as_deref(),
+                );
+                g.sheet.note_mut(source_note).transposed_pitch = pitch.clone();
+            } else {
+                // no stale transposition from an earlier render (#1383)
+                g.sheet.note_mut(source_note).transposed_pitch = None;
+            }
+            let pitch = pitch.expect("checkNoteForAccidental: pitch.getHalfTone of undefined");
+            g.sheet.note_mut(source_note).half_tone = pitch.get_half_tone();
+            accidental_calculator.check_accidental(g, graphical_note, Some(&pitch));
+        }
+
+        pub fn handle_staff_entries(&mut self, g: &mut GraphicalMusicSheet, staff_is_percussion_array: &[bool]) {
+            for idx in 0..g.measure_list.len() {
+                for idx2 in 0..g.measure_list[idx].len() {
+                    let Some(measure) = g.measure_list[idx][idx2] else {
+                        continue;
+                    };
+                    let rules = &g.sheet.rules;
+                    if rules.percussion_one_line_cutoff > 0.0
+                        && !rules.percussion_use_cajon2_note_system
+                        && staff_is_percussion_array.get(idx2).copied().unwrap_or(false)
+                        && (rules.percussion_one_line_cutoff == -1.0
+                            || Self::staffline_note_calculator_get_staffline_unique_position_count(g, idx2)
+                                < rules.percussion_one_line_cutoff)
+                    {
+                        let staff = g[measure].parent_staff.expect("measure without ParentStaff");
+                        g.sheet.staff_mut(staff).staffline_count = 1.0;
+                    }
+                    for graphical_staff_entry in g[measure].staff_entries.clone() {
+                        let gves = &g[graphical_staff_entry].graphical_voice_entries;
+                        if !gves.is_empty() && !g[gves[0]].notes.is_empty() {
+                            self.layout_voice_entries(g, graphical_staff_entry, idx2);
+                            self.layout_staff_entry(g, graphical_staff_entry);
+                        }
+                    }
+                    self.graphical_measure_created_calculations(g, measure);
+                }
+            }
+        }
+
+        pub fn calculate_sky_bottom_lines(&mut self, _g: &mut GraphicalMusicSheet) {
+            // PHASE B: VexFlowMusicSheetCalculator.calculateSkyBottomLines (empty in the base class)
+        }
+
+        /// Re-adjusts the x positions of expressions.
+        pub fn calculate_expression_alignements(&mut self, _g: &mut GraphicalMusicSheet) {
+            // PHASE B: VexFlowMusicSheetCalculator.calculateExpressionAlignements (empty in the base class)
+        }
+
+        /// The staff entries of every measure in the calculated systems.
+        fn system_staff_entries(
+            &self,
+            g: &GraphicalMusicSheet,
+        ) -> Vec<(StaffLineIx, GraphicalMeasureIx, GraphicalStaffEntryIx)> {
+            let mut result = Vec::new();
+            for &system in &self.music_systems {
+                for &line in &g[system].staff_lines {
+                    for &measure in &g[line].measures {
+                        for &gse in &g[measure].staff_entries {
+                            result.push((line, measure, gse));
+                        }
+                    }
+                }
+            }
+            result
+        }
+
+        pub fn calculate_staff_entry_articulation_marks(&mut self, g: &mut GraphicalMusicSheet) {
+            for (_, _, gse) in self.system_staff_entries(g) {
+                let sse = g[gse].source_staff_entry.expect("calculateStaffEntryArticulationMarks: no sourceStaffEntry");
+                for voice_entry in g.sheet.source_staff_entry(sse).voice_entries.clone() {
+                    if !g.sheet.voice_entry(voice_entry).articulations.is_empty() {
+                        let articulations = g.sheet.voice_entry(voice_entry).articulations.clone();
+                        self.layout_articulation_marks(g, &articulations, voice_entry, gse);
+                    }
+                }
+            }
+        }
+
+        pub fn calculate_ornaments(&mut self, g: &mut GraphicalMusicSheet) {
+            for (_, _, gse) in self.system_staff_entries(g) {
+                let sse = g[gse].source_staff_entry.expect("calculateOrnaments: no sourceStaffEntry");
+                for voice_entry in g.sheet.source_staff_entry(sse).voice_entries.clone() {
+                    let Some(ornament_container) = g.sheet.voice_entry(voice_entry).ornament_container.clone() else {
+                        continue;
+                    };
+                    let rel_ts = g[gse].rel_in_measure_timestamp.expect("staff entry without relInMeasureTimestamp");
+                    if g.sheet.voice_entry(voice_entry).has_tie(&g.sheet)
+                        && !rel_ts.equals(&g.sheet.voice_entry(voice_entry).timestamp)
+                    {
+                        continue;
+                    }
+                    self.layout_ornament(g, &ornament_container, voice_entry, gse);
+                    if !self.staff_entries_with_ornaments.contains(&gse) {
+                        self.staff_entries_with_ornaments.push(gse);
+                    }
+                }
+            }
+        }
+
+        fn get_fingering_placement(&self, g: &GraphicalMusicSheet, measure: GraphicalMeasureIx) -> PlacementEnum {
+            let mut placement = g.sheet.rules.fingering_position;
+            if placement == PlacementEnum::NotYetDefined || placement == PlacementEnum::AboveOrBelow {
+                placement = if GraphicalMeasure::is_upper_staff_of_instrument(g, measure) {
+                    PlacementEnum::Above
+                } else {
+                    PlacementEnum::Below
+                };
+            }
+            placement
+        }
+
+        pub fn calculate_fingerings(&mut self, g: &mut GraphicalMusicSheet) {
+            let position = g.sheet.rules.fingering_position;
+            if position == PlacementEnum::Left || position == PlacementEnum::Right {
+                return;
+            }
+            for system in self.music_systems.clone() {
+                for line in g[system].staff_lines.clone() {
+                    for measure in g[line].measures.clone() {
+                        if g[measure].is_tab_measure && !g.sheet.rules.tab_fingerings_rendered {
+                            continue; // tab notes already show them
+                        }
+                        let placement = self.get_fingering_placement(g, measure);
+                        for gse in g[measure].staff_entries.clone() {
+                            self.calculate_staff_entry_fingerings(g, line, measure, gse, placement);
+                        }
+                    }
+                }
+            }
+        }
+
+        /// The body of `calculateFingerings`' staff entry loop.
+        fn calculate_staff_entry_fingerings(
+            &mut self,
+            g: &mut GraphicalMusicSheet,
+            line: StaffLineIx,
+            measure: GraphicalMeasureIx,
+            gse: GraphicalStaffEntryIx,
+            placement: PlacementEnum,
+        ) {
+            g[gse].fingering_entries = Vec::new();
+            let staff_entry_position_x = rel(g, g[gse].position_and_shape).x + rel(g, g[measure].position_and_shape).x;
+            let mut fingerings: Vec<TechnicalInstructionIx> = Vec::new();
+            for &gve in &g[gse].graphical_voice_entries {
+                let ve = g.sheet.voice_entry(g[gve].parent_voice_entry);
+                if ve.is_grace {
+                    continue;
+                }
+                // Sibelius can give several fingerings per note: read the voice entry's instructions
+                for &instruction in &ve.technical_instructions {
+                    if g.sheet.technical_instruction(instruction).type_ == TechnicalInstructionType::Fingering {
+                        fingerings.push(instruction);
+                    }
+                }
+            }
+            if !fingerings.is_empty() {
+                if placement == PlacementEnum::Below {
+                    fingerings.reverse();
+                }
+                let mut top_note: Option<NoteIx> = None;
+                for &gve in &g[gse].graphical_voice_entries {
+                    for &note in &g[gve].notes {
+                        let source = g[note].source_note;
+                        let half_tone = |n: NoteIx| g.sheet.note(n).pitch.as_ref().map(|p| p.get_half_tone());
+                        // `undefined > x` is false
+                        let higher = match top_note {
+                            None => true,
+                            Some(top) => matches!((half_tone(source), half_tone(top)), (Some(a), Some(b)) if a > b),
+                        };
+                        if higher {
+                            top_note = Some(source);
+                        }
+                    }
+                }
+                if g.sheet.technical_instruction(fingerings[0]).source_note == top_note
+                    && placement == PlacementEnum::Above
+                {
+                    fingerings.reverse();
+                }
+            }
+            for (i, &fingering) in fingerings.iter().enumerate() {
+                let fingering = g.sheet.technical_instruction(fingering).clone();
+                let alignment = if placement == PlacementEnum::Above {
+                    TextAlignmentEnum::CenterBottom
+                } else {
+                    TextAlignmentEnum::CenterTop
+                };
+                let label = Label::new(fingering.value.clone(), alignment, None, true);
+                let line_bb = g[line].position_and_shape;
+                let text_size = g.sheet.rules.fingering_text_size;
+                let g_label = GraphicalLabel::create(g, label, text_size, alignment, Some(line_bb));
+                if let Some(font_family) = fingering.font_family.as_ref().filter(|f| !f.is_empty()) {
+                    g[g_label].label.font_family = Some(font_family.clone());
+                }
+                let bb = label_box(g, g_label);
+                let margin_left = staff_entry_position_x + g.boxes[bb].border_margin_left();
+                let margin_right = staff_entry_position_x + g.boxes[bb].border_margin_right();
+                let skybottom_furthest = if placement == PlacementEnum::Above {
+                    SkyBottomLineCalculator::get_sky_line_min_in_range(g, line, margin_left, margin_right)
+                } else {
+                    SkyBottomLineCalculator::get_bottom_line_max_in_range(g, line, margin_left, margin_right)
+                };
+                let mut y_shift = 0.0;
+                if i == 0 {
+                    y_shift += g.sheet.rules.fingering_offset_y;
+                    if placement == PlacementEnum::Above {
+                        y_shift += 0.1; // above fingerings sit a bit closer to the notes
+                    }
+                } else {
+                    y_shift += g.sheet.rules.fingering_padding_y;
+                }
+                if placement == PlacementEnum::Above {
+                    y_shift *= -1.0;
+                }
+                let y = g.boxes[bb].relative_position().y + skybottom_furthest + y_shift;
+                g.boxes[bb].set_relative_y(y);
+                g.boxes[bb].set_relative_x(staff_entry_position_x);
+                GraphicalLabel::set_label_position_and_shape_borders(g, g_label);
+                g.boxes.calculate_bounding_box(bb, None);
+                g[gse].fingering_entries.push(g_label);
+                let b = &g.boxes[bb];
+                let start = b.relative_position().x + b.border_left();
+                let end = start - b.border_left() + b.border_right();
+                if placement == PlacementEnum::Above {
+                    let value = b.relative_position().y + b.border_top();
+                    SkyBottomLineCalculator::update_sky_line_in_range(g, line, start, end, value)
+                        .expect("calculateFingerings: updateSkyLineInRange threw");
+                } else if placement == PlacementEnum::Below {
+                    let value = b.relative_position().y + b.border_bottom();
+                    SkyBottomLineCalculator::update_bottom_line_in_range(g, line, start, end, value)
+                        .expect("calculateFingerings: updateBottomLineInRange threw");
+                }
+            }
+        }
+
+        pub fn optimize_rest_placement(&mut self, g: &mut GraphicalMusicSheet) {
+            for (_, measure, gse) in self.system_staff_entries(g) {
+                self.optimize_rest_note_placement(g, gse, measure);
+            }
+        }
+
+        fn calculate_two_rest_notes_placement_with_collision_detection(
+            &mut self,
+            g: &mut GraphicalMusicSheet,
+            graphical_staff_entry: GraphicalStaffEntryIx,
+        ) {
+            let gves = g[graphical_staff_entry].graphical_voice_entries.clone();
+            let first_rest_note = g[gves[0]].notes[0];
+            let second_rest_note = g[gves[1]].notes[0];
+            let second_bb = g[second_rest_note].position_and_shape;
+            g.boxes[second_bb].set_relative_position(PointF2D::new(0.0, 2.5));
+            let gse_bb = g[graphical_staff_entry].position_and_shape;
+            g.boxes.calculate_absolute_positions_recursive_without_topelement(gse_bb);
+            let first_bb = g[first_rest_note].position_and_shape;
+            let y = rel(g, second_bb).y;
+            g.boxes.compute_non_overlapping_position_with_margin(
+                first_bb,
+                gse_bb,
+                ColDirEnum::Up,
+                PointF2D::new(0.0, y),
+            );
+            let mut relative = rel(g, first_bb);
+            relative.y -= 1.0;
+            g.boxes[first_bb].set_relative_position(relative);
+            g.boxes.calculate_bounding_box(gse_bb, None);
+        }
+
+        fn calculate_rest_note_placement_with_collision_detection_from_graphical_note(
+            &mut self,
+            g: &mut GraphicalMusicSheet,
+            graphical_staff_entry: GraphicalStaffEntryIx,
+        ) {
+            let gves = g[graphical_staff_entry].graphical_voice_entries.clone();
+            let (rest_note, graphical_notes) = if g.sheet.note(g[g[gves[0]].notes[0]].source_note).is_rest() {
+                (g[gves[0]].notes[0], g[gves[1]].notes.clone())
+            } else {
+                (g[gves[1]].notes[0], g[gves[0]].notes.clone())
+            };
+            let mut collision = false;
+            let gse_bb = g[graphical_staff_entry].position_and_shape;
+            g.boxes.calculate_absolute_positions_recursive_without_topelement(gse_bb);
+            let rest_bb = g[rest_note].position_and_shape;
+            for &graphical_note in &graphical_notes {
+                if g.boxes[rest_bb].margin_collision_detection(&g.boxes[g[graphical_note].position_and_shape]) {
+                    collision = true;
+                    break;
+                }
+            }
+            let is_linked_voice = |g: &GraphicalMusicSheet, n: GraphicalNoteIx| {
+                let ve = g.sheet.note(g[n].source_note).voice_entry;
+                g.sheet.voice(g.sheet.voice_entry(ve).parent_voice).master.is_some()
+            };
+            if collision {
+                let first_bb = g[graphical_notes[0]].position_and_shape;
+                let rest = &g.boxes[rest_bb];
+                let new_y = if is_linked_voice(g, rest_note) {
+                    let bottom_border = g.boxes[first_bb].border_margin_bottom() + rel(g, first_bb).y;
+                    bottom_border - rest.border_margin_top() + 0.5
+                } else {
+                    let last_bb = g[*graphical_notes.last().expect("notes")].position_and_shape;
+                    let top_border = g.boxes[last_bb].border_margin_top() + rel(g, last_bb).y;
+                    if is_linked_voice(g, graphical_notes[0]) {
+                        top_border - rest.border_margin_bottom() - 0.5
+                    } else {
+                        let bottom_border = g.boxes[first_bb].border_margin_bottom() + rel(g, first_bb).y;
+                        if bottom_border < 2.0 {
+                            bottom_border - rest.border_margin_top() + 0.5
+                        } else {
+                            top_border - rest.border_margin_bottom() - 0.0
+                        }
+                    }
+                };
+                g.boxes[rest_bb].set_relative_position(PointF2D::new(0.0, new_y));
+            }
+            g.boxes.calculate_bounding_box(gse_bb, None);
+        }
+
+        pub fn calculate_tie_curves(&mut self, g: &mut GraphicalMusicSheet) {
+            for (staff_line, measure, staff_entry) in self.system_staff_entries(g) {
+                let _ = staff_line;
+                for graphical_tie in g[staff_entry].graphical_ties.clone() {
+                    let Some(start_note) = g[graphical_tie].start_note else { continue };
+                    let start_gse = g[g[start_note].parent_voice_entry].parent_staff_entry;
+                    if start_gse != Some(staff_entry) {
+                        continue;
+                    }
+                    let end_note = g[graphical_tie].end_note.expect("calculateTieCurves: EndNote undefined");
+                    let end_gse =
+                        g[g[end_note].parent_voice_entry].parent_staff_entry.expect("voice entry without staff entry");
+                    let tie_is_at_system_break = staff_line_of(g, staff_entry) != staff_line_of(g, end_gse);
+                    let staff = g[measure].parent_staff.expect("measure without ParentStaff");
+                    let is_tab = g.sheet.staff(staff).is_tab;
+                    self.layout_graphical_tie(g, graphical_tie, tie_is_at_system_break, is_tab);
+                }
+            }
+        }
+
+        /// The `Dictionary<StaffLine, ...>` OSMD keys by `toString()`, which StaffLine doesn't
+        /// define: every staff line is the same key, so the second pass sees only the last staff
+        /// line's entries (for every staff line). Also sorts `Instrument.LyricVersesNumbers`.
+        pub fn calculate_lyrics_position(&mut self, g: &mut GraphicalMusicSheet) {
+            for instrument in &mut g.sheet.instruments {
+                if instrument.has_lyrics && !instrument.lyric_verses_numbers.is_empty() {
+                    // JS default sort: by UTF-16 code units
+                    instrument.lyric_verses_numbers.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+                }
+            }
+            let mut last_entries: Option<Vec<GraphicalStaffEntryIx>> = None;
+            for system in self.music_systems.clone() {
+                for staff_line in g[system].staff_lines.clone() {
+                    let instrument = g.sheet.staff(g[staff_line].parent_staff).parent_instrument;
+                    let verses = g.sheet.instrument(instrument).lyric_verses_numbers.clone();
+                    let lyrics_staff_entries = self.calculate_single_staff_line_lyrics_position(g, staff_line, &verses);
+                    last_entries = Some(lyrics_staff_entries.clone());
+                    self.calculate_lyrics_extends_and_dashes(g, &lyrics_staff_entries);
+                }
+            }
+            for system in self.music_systems.clone() {
+                for _staff_line in g[system].staff_lines.clone() {
+                    let entries = last_entries.clone().expect("set in the first pass");
+                    self.calculate_lyrics_extends_and_dashes(g, &entries);
+                }
+            }
+        }
+
+        /// The dashes between the syllables of a lyric word.
+        pub fn calculate_single_lyric_word(&mut self, g: &mut GraphicalMusicSheet, lyric_entry: GraphicalLyricEntryIx) {
+            let graphical_lyric_word =
+                g[lyric_entry].graphical_lyric_word.expect("calculateSingleLyricWord: no ParentLyricWord");
+            let entries = &g[graphical_lyric_word].graphical_lyrics_entries;
+            let next_lyric_entry = entries
+                .iter()
+                .position(|&e| e == Some(lyric_entry))
+                .and_then(|index| entries.get(index + 1).copied().flatten());
+            let Some(next_lyric_entry) = next_lyric_entry else {
+                return;
+            };
+            let start_staff_entry = g[lyric_entry].graphical_staff_entry;
+            let end_staffentry = g[next_lyric_entry].graphical_staff_entry;
+            let start_staff_line =
+                staff_line_of(g, start_staff_entry).expect("calculateSingleLyricWord: no staff line");
+            let next_staff_line = staff_line_of(g, end_staffentry);
+            let label_bb = label_box(g, g[lyric_entry].graphical_label);
+            let next_label_bb = label_box(g, g[next_lyric_entry].graphical_label);
+            let start_measure_x = rel(g, g[g[start_staff_entry].parent_measure].position_and_shape).x;
+            let start_entry_x = rel(g, g[start_staff_entry].position_and_shape).x;
+            let end_measure_x = rel(g, g[g[end_staffentry].parent_measure].position_and_shape).x;
+            let end_entry_x = rel(g, g[end_staffentry].position_and_shape).x;
+
+            if Some(start_staff_line) == next_staff_line {
+                let start_x =
+                    start_measure_x + start_entry_x + rel(g, label_bb).x + g.boxes[label_bb].border_margin_right()
+                        - g[g[lyric_entry].graphical_label].centering_x_shift;
+                // OSMD adds the first label's x here, not the next one's
+                let end_x =
+                    end_measure_x + end_entry_x + rel(g, label_bb).x + g.boxes[next_label_bb].border_margin_left();
+                let y = rel(g, label_bb).y;
+                let mut number_of_dashes = 1.0;
+                let min_distance = g.sheet.rules.minimum_distance_between_dashes;
+                if (end_x - start_x) > min_distance * 3.0 {
+                    number_of_dashes = ((end_x - start_x) / min_distance).floor() - 1.0;
+                }
+                if number_of_dashes == 1.0 {
+                    self.calculate_single_dash_for_lyric_word(g, start_staff_line, start_x, end_x, y);
+                } else {
+                    self.calculate_dashes(g, start_staff_line, start_x, end_x, y);
+                }
+            } else {
+                let start_x = start_measure_x + start_entry_x + g.boxes[label_bb].border_margin_right();
+                let last_measure = *g[start_staff_line].measures.last().expect("staff line without measures");
+                let last_bb = g[last_measure].position_and_shape;
+                let end_x = rel(g, last_bb).x + g.boxes[last_bb].size().width;
+                let y = rel(g, label_bb).y;
+                self.calculate_dashes(g, start_staff_line, start_x, end_x, y);
+
+                // the second staff line, unless the end entry starts it
+                if let Some(next_staff_line) = next_staff_line
+                    && let Some(&next_first_measure) = g[next_staff_line].measures.first()
+                {
+                    let end_measure = g[end_staffentry].parent_measure;
+                    let end_line = g[end_measure].parent_staff_line.expect("checked: same as next_staff_line");
+                    let is_first = g[end_measure].staff_entries.first() == Some(&end_staffentry)
+                        && g[end_line].measures.first() == Some(&end_measure);
+                    if !is_first {
+                        let first_entry = *g[next_first_measure]
+                            .staff_entries
+                            .first()
+                            .expect("calculateSingleLyricWord: first measure without staff entries");
+                        let second_start_x = rel(g, g[first_entry].position_and_shape).x;
+                        let second_end_x = end_measure_x + end_entry_x + g.boxes[next_label_bb].border_margin_left();
+                        let y = rel(g, next_label_bb).y;
+                        self.calculate_dashes(g, next_staff_line, second_start_x, second_end_x, y);
+                    }
+                }
+            }
+        }
+
+        fn calculate_dashes(
+            &mut self,
+            g: &mut GraphicalMusicSheet,
+            staff_line: StaffLineIx,
+            mut start_x: f64,
+            mut end_x: f64,
+            y: f64,
+        ) {
+            let mut distance = end_x - start_x;
+            let min_distance = g.sheet.rules.minimum_distance_between_dashes;
+            if distance < min_distance * 3.0 {
+                self.calculate_single_dash_for_lyric_word(g, staff_line, start_x, end_x, y);
+            } else {
+                let number_of_dashes = (distance / min_distance).floor() - 1.0;
+                let distance_between_dashes = distance / (number_of_dashes + 1.0);
+                let mut counter = 0.0;
+                start_x += distance_between_dashes;
+                end_x -= distance_between_dashes;
+                while counter <= (number_of_dashes / 2.0).floor() && end_x > start_x {
+                    distance = self.calculate_right_and_left_dashes_for_lyric_word(g, staff_line, start_x, end_x, y);
+                    start_x += distance_between_dashes;
+                    end_x -= distance_between_dashes;
+                    counter += 1.0;
+                }
+                // not enough room for two more dashes, but for one in the middle
+                if distance > distance_between_dashes * 2.0 {
+                    self.calculate_single_dash_for_lyric_word(g, staff_line, start_x, end_x, y);
+                }
+            }
+        }
+
+        fn calculate_single_dash_for_lyric_word(
+            &mut self,
+            g: &mut GraphicalMusicSheet,
+            staff_line: StaffLineIx,
+            start_x: f64,
+            end_x: f64,
+            mut y: f64,
+        ) {
+            let mut label = Label::from_text("-");
+            label.color_default = g.sheet.rules.default_color_lyrics.clone();
+            let mut text_height = g.sheet.rules.lyrics_height;
+            if end_x - start_x < 0.8 {
+                text_height *= 0.8;
+                y -= 0.1 * text_height; // a smaller dash moves down
+            }
+            let dash = GraphicalLabel::create(g, label, text_height, TextAlignmentEnum::CenterBottom, None);
+            GraphicalLabel::set_label_position_and_shape_borders(g, dash);
+            g[staff_line].lyrics_dashes.push(dash);
+            if !self.staff_lines_with_lyric_words.contains(&staff_line) {
+                self.staff_lines_with_lyric_words.push(staff_line);
+            }
+            let (bb, line_bb) = (label_box(g, dash), g[staff_line].position_and_shape);
+            g.boxes.set_parent(bb, line_bb);
+            g.boxes[bb].set_relative_position(PointF2D::new(start_x + (end_x - start_x) / 2.0, y));
+        }
+
+        /// The underscore line of a lyric entry marked as extend.
+        pub fn calculate_lyric_extend(&mut self, g: &mut GraphicalMusicSheet, lyric_entry: GraphicalLyricEntryIx) {
+            let label_bb = label_box(g, g[lyric_entry].graphical_label);
+            let mut start_y = rel(g, label_bb).y;
+            let start_staff_entry = g[lyric_entry].graphical_staff_entry;
+            let start_staff_line = staff_line_of(g, start_staff_entry);
+            let mut end_staff_entry: Option<GraphicalStaffEntryIx> = None;
+            let mut end_staff_line: Option<StaffLineIx> = None;
+            let staff = g[g[start_staff_entry].parent_measure].parent_staff.expect("measure without ParentStaff");
+            let staff_index = g.sheet.staff(staff).id_in_music_sheet.expect("staff without idInMusicSheet");
+            let container =
+                g[start_staff_entry].parent_vertical_container.expect("staff entry without vertical container");
+            let start_index = g[container].index.expect("vertical container without Index") + 1;
+            for index in start_index..g.vertical_graphical_staff_entry_containers.len() {
+                let c = g.vertical_graphical_staff_entry_containers[index];
+                let Some(gse) = g[c].staff_entries.get(staff_index).copied().flatten() else {
+                    continue;
+                };
+                if GraphicalStaffEntry::has_only_rests(g, gse) {
+                    break;
+                }
+                if !g[gse].lyrics_entries.is_empty() {
+                    break;
+                }
+                end_staff_entry = Some(gse);
+                end_staff_line = staff_line_of(g, gse).or(start_staff_line);
+            }
+            let (Some(end_staff_entry), Some(end_staff_line)) = (end_staff_entry, end_staff_line) else {
+                return;
+            };
+            let start_staff_line = start_staff_line.expect("calculateLyricExtend: start entry without staff line");
+            let start_x = rel(g, g[g[start_staff_entry].parent_measure].position_and_shape).x
+                + rel(g, g[start_staff_entry].position_and_shape).x
+                + g.boxes[label_bb].border_margin_right();
+            let end_measure = g[end_staff_entry].parent_measure;
+            let end_entry_bb = g[end_staff_entry].position_and_shape;
+            let end_entry_right = rel(g, g[end_measure].position_and_shape).x
+                + rel(g, end_entry_bb).x
+                + g.boxes[end_entry_bb].border_margin_right();
+            // line the underscore up with the label's text bottom
+            start_y -= g.boxes[label_bb].size().height / 4.0;
+            if start_staff_line == end_staff_line && g[end_measure].parent_staff_line.is_some() {
+                self.calculate_single_lyric_word_with_underscore(
+                    g,
+                    start_staff_line,
+                    start_x,
+                    end_entry_right,
+                    start_y,
+                );
+            } else {
+                let last_measure = *g[start_staff_line].measures.last().expect("staff line without measures");
+                let last_measure_bb = g[last_measure].position_and_shape;
+                let end_x = rel(g, last_measure_bb).x + g.boxes[last_measure_bb].size().width;
+                self.calculate_single_lyric_word_with_underscore(g, start_staff_line, start_x, end_x, start_y);
+                // the second underscore, unless the end entry starts its staff line
+                if let Some(end_line) = g[end_measure].parent_staff_line {
+                    let is_first = g[end_measure].staff_entries.first() == Some(&end_staff_entry)
+                        && g[end_line].measures.first() == Some(&end_measure);
+                    if !is_first {
+                        let first_measure = g[end_staff_line].measures[0];
+                        let first_entry = g[first_measure].staff_entries[0];
+                        let second_start_x = rel(g, g[first_entry].position_and_shape).x;
+                        self.calculate_single_lyric_word_with_underscore(
+                            g,
+                            end_staff_line,
+                            second_start_x,
+                            end_entry_right,
+                            start_y,
+                        );
+                    }
+                }
+            }
+        }
+
+        fn calculate_single_lyric_word_with_underscore(
+            &mut self,
+            g: &mut GraphicalMusicSheet,
+            staff_line: StaffLineIx,
+            start_x: f64,
+            end_x: f64,
+            y: f64,
+        ) {
+            let mut graphical_line = GraphicalLine::new(
+                PointF2D::new(start_x, y),
+                PointF2D::new(end_x, y),
+                g.sheet.rules.lyric_underscore_line_width,
+                crate::musical_score::graphical::drawing_enums::OutlineAndFillStyleEnum::BaseWritingColor,
+                None,
+            );
+            graphical_line.color_hex = g.sheet.rules.default_color_lyrics.clone();
+            g[staff_line].lyric_lines.push(graphical_line);
+            if !self.staff_lines_with_lyric_words.contains(&staff_line) {
+                self.staff_lines_with_lyric_words.push(staff_line);
+            }
+        }
+
+        /// Two dashes at the ends of the given range; returns the distance between them.
+        fn calculate_right_and_left_dashes_for_lyric_word(
+            &mut self,
+            g: &mut GraphicalMusicSheet,
+            staff_line: StaffLineIx,
+            start_x: f64,
+            end_x: f64,
+            y: f64,
+        ) -> f64 {
+            let line_bb = g[staff_line].position_and_shape;
+            let lyrics_height = g.sheet.rules.lyrics_height;
+            let mut left_label = Label::from_text("-");
+            left_label.color_default = g.sheet.rules.default_color_lyrics.clone();
+            let left_dash = GraphicalLabel::create(g, left_label, lyrics_height, TextAlignmentEnum::CenterBottom, None);
+            GraphicalLabel::set_label_position_and_shape_borders(g, left_dash);
+            g[staff_line].lyrics_dashes.push(left_dash);
+            if !self.staff_lines_with_lyric_words.contains(&staff_line) {
+                self.staff_lines_with_lyric_words.push(staff_line);
+            }
+            let left_bb = label_box(g, left_dash);
+            g.boxes.set_parent(left_bb, line_bb);
+            g.boxes[left_bb].set_relative_position(PointF2D::new(start_x, y));
+
+            // OSMD doesn't colour the right dash
+            let right_label = Label::from_text("-");
+            let right_dash =
+                GraphicalLabel::create(g, right_label, lyrics_height, TextAlignmentEnum::CenterBottom, None);
+            GraphicalLabel::set_label_position_and_shape_borders(g, right_dash);
+            g[staff_line].lyrics_dashes.push(right_dash);
+            let right_bb = label_box(g, right_dash);
+            g.boxes.set_parent(right_bb, line_bb);
+            g.boxes[right_bb].set_relative_position(PointF2D::new(end_x, y));
+            rel(g, right_bb).x - rel(g, left_bb).x
+        }
+
+        /// The measure range `calculateDynamicExpressions` and `calculateTempoExpressions` walk:
+        /// `i` from `min` to `max` inclusive (JS numbers; MaxMeasureToDrawIndex can be huge).
+        fn draw_range(g: &GraphicalMusicSheet, clamp_min: bool) -> std::ops::RangeInclusive<f64> {
+            let len = g.sheet.source_measures.len() as f64;
+            let max_index = js_min(len - 1.0, g.sheet.rules.max_measure_to_draw_index);
+            let min_index = if clamp_min {
+                js_min(g.sheet.rules.min_measure_to_draw_index, len)
+            } else {
+                g.sheet.rules.min_measure_to_draw_index
+            };
+            min_index..=max_index
+        }
+
+        fn measure_at(g: &GraphicalMusicSheet, i: usize, j: usize) -> Option<GraphicalMeasureIx> {
+            g.measure_list.get(i).and_then(|list| list.get(j).copied().flatten())
+        }
+
+        fn measure_staff_is_visible(g: &GraphicalMusicSheet, measure: GraphicalMeasureIx) -> bool {
+            let staff = g[measure].parent_staff.expect("measure without ParentStaff");
+            g.sheet.staff(staff).is_visible(&g.sheet)
+        }
+
+        pub fn calculate_dynamic_expressions(&mut self, g: &mut GraphicalMusicSheet) {
+            let range = Self::draw_range(g, true);
+            let mut i = *range.start();
+            while i <= *range.end() {
+                let index = i as usize;
+                self.dynamic_expression_map.clear();
+                let expressions = g.sheet.source_measures[index].staff_linked_expressions.clone();
+                for (j, staff_expressions) in expressions.iter().enumerate() {
+                    let Some(measure) = Self::measure_at(g, index, j) else { continue };
+                    if !Self::measure_staff_is_visible(g, measure) {
+                        continue;
+                    }
+                    for &multi_expression in staff_expressions {
+                        let me = g.sheet.multi_expression(multi_expression);
+                        let starts_continuous = me.starting_continuous_dynamic.is_some_and(|cd| {
+                            g.sheet.continuous_dynamic_expression(cd).start_multi_expression == multi_expression
+                        }) && me.unknown_list.is_empty();
+                        if me.instantaneous_dynamic.is_some() || starts_continuous {
+                            self.calculate_dynamic_expressions_for_multi_expression(g, multi_expression, index, j);
+                        }
+                    }
+                }
+                i += 1.0;
+            }
+            self.dynamic_expression_map.clear();
+        }
+
+        pub fn calculate_octave_shifts(&mut self, g: &mut GraphicalMusicSheet) {
+            for i in 0..g.sheet.source_measures.len() {
+                let expressions = g.sheet.source_measures[i].staff_linked_expressions.clone();
+                for (j, staff_expressions) in expressions.iter().enumerate() {
+                    let Some(measure) = Self::measure_at(g, i, j) else { continue };
+                    if !Self::measure_staff_is_visible(g, measure) {
+                        continue;
+                    }
+                    for &multi_expression in staff_expressions {
+                        if g.sheet.multi_expression(multi_expression).octave_shift_start.is_some() {
+                            self.calculate_single_octave_shift(g, SourceMeasureIx::new(i), multi_expression, i, j);
+                        }
+                    }
+                }
+            }
+        }
+
+        pub fn calculate_pedals(&mut self, g: &mut GraphicalMusicSheet) {
+            for i in 0..g.sheet.source_measures.len() {
+                let expressions = g.sheet.source_measures[i].staff_linked_expressions.clone();
+                for (j, staff_expressions) in expressions.iter().enumerate() {
+                    let Some(measure) = Self::measure_at(g, i, j) else { continue };
+                    if !Self::measure_staff_is_visible(g, measure) {
+                        continue;
+                    }
+                    for &multi_expression in staff_expressions {
+                        if g.sheet.multi_expression(multi_expression).pedal_start.is_some() {
+                            self.calculate_single_pedal(g, SourceMeasureIx::new(i), multi_expression, i, j);
+                        }
+                    }
+                }
+            }
+        }
+
+        pub fn get_first_left_not_null_staff_entry_from_container(
+            &self,
+            g: &GraphicalMusicSheet,
+            horizontal_index: usize,
+            vertical_index: usize,
+            _multi_staff_instrument: bool,
+        ) -> Option<GraphicalStaffEntryIx> {
+            let containers = &g.vertical_graphical_staff_entry_containers;
+            (0..=horizontal_index)
+                .rev()
+                .find_map(|i| g[containers[i]].staff_entries.get(vertical_index).copied().flatten())
+        }
+
+        pub fn get_first_right_not_null_staff_entry_from_container(
+            &self,
+            g: &GraphicalMusicSheet,
+            horizontal_index: usize,
+            vertical_index: usize,
+            _multi_staff_instrument: bool,
+        ) -> Option<GraphicalStaffEntryIx> {
+            let containers = &g.vertical_graphical_staff_entry_containers;
+            (horizontal_index..containers.len())
+                .find_map(|i| g[containers[i]].staff_entries.get(vertical_index).copied().flatten())
+        }
+
+        pub fn calculate_word_repetition_instructions(&mut self, g: &mut GraphicalMusicSheet) {
+            // active volta spans: (start measure, ending indices)
+            let mut active_volta_spans: Vec<(usize, Option<Vec<f64>>)> = Vec::new();
+            for i in 0..g.sheet.source_measures.len() {
+                let first = g.sheet.source_measures[i].first_repetition_instructions.clone();
+                let last = g.sheet.source_measures[i].last_repetition_instructions.clone();
+                let mut has_begin_ending = false;
+                let mut has_end_ending = false;
+                let mut begin_ending_indices: Option<Vec<f64>> = None;
+                for &instruction in &first {
+                    let ins = g.sheet.repetition_instruction(instruction);
+                    if ins.type_ == RepetitionInstructionEnum::Ending && ins.alignment == AlignmentType::Begin {
+                        has_begin_ending = true;
+                        begin_ending_indices = ins.ending_indices.clone();
+                    }
+                }
+                for &instruction in &last {
+                    let ins = g.sheet.repetition_instruction(instruction);
+                    if ins.type_ == RepetitionInstructionEnum::Ending
+                        && (ins.alignment == AlignmentType::End || ins.alignment == AlignmentType::Discontinue)
+                    {
+                        has_end_ending = true;
+                    }
+                }
+                if has_begin_ending {
+                    active_volta_spans.push((i, begin_ending_indices));
+                }
+                for &instruction in first.iter().chain(last.iter()) {
+                    self.calculate_word_repetition_instruction(g, instruction, i);
+                }
+                // a measure inside a volta span gets a continuing (mid) volta line
+                if !has_begin_ending
+                    && !has_end_ending
+                    && let Some((start_measure, ending_indices)) = active_volta_spans.last()
+                    && i > *start_measure
+                {
+                    let mid_instruction = RepetitionInstruction::new(
+                        i,
+                        RepetitionInstructionEnum::Ending,
+                        AlignmentType::Mid,
+                        None,
+                        ending_indices.as_deref(),
+                    );
+                    // OSMD's new instruction is referenced by nothing; here it is an extra arena entry
+                    let mid_instruction = g.sheet.push_repetition_instruction(mid_instruction);
+                    self.calculate_word_repetition_instruction(g, mid_instruction, i);
+                }
+                if has_end_ending && !active_volta_spans.is_empty() {
+                    active_volta_spans.pop();
+                }
+            }
+        }
+
+        pub fn calculate_repetition_endings(&mut self, g: &mut GraphicalMusicSheet) {
+            for repetition in g.sheet.repetitions.clone() {
+                self.calc_graphical_repetition_endings_recursively(g, repetition);
+            }
+        }
+
+        pub fn calculate_tempo_expressions(&mut self, g: &mut GraphicalMusicSheet) {
+            let range = Self::draw_range(g, false);
+            let mut i = *range.start();
+            while i <= *range.end() {
+                let index = i as usize;
+                let source_measure = SourceMeasureIx::new(index);
+                let tempo_expressions = g.sheet.source_measures[index].tempo_expressions.clone();
+                for multi_tempo_expression in tempo_expressions {
+                    self.calculate_tempo_expressions_for_multi_tempo_expression(
+                        g,
+                        source_measure,
+                        multi_tempo_expression,
+                        index,
+                    );
+                }
+                i += 1.0;
+            }
+        }
+
+        pub fn calculate_rehearsal_marks(&mut self, g: &mut GraphicalMusicSheet) {
+            if !g.sheet.rules.render_rehearsal_marks {
+                return;
+            }
+            for i in 0..g.sheet.source_measures.len() {
+                self.calculate_rehearsal_mark(g, SourceMeasureIx::new(i));
+            }
+        }
+
+        /// Abstract in OSMD (throws).
+        pub fn calculate_rehearsal_mark(&mut self, _g: &mut GraphicalMusicSheet, _measure: SourceMeasureIx) {
+            // PHASE B: VexFlowMusicSheetCalculator.calculateRehearsalMark (label above the first visible staff)
+        }
+
+        pub fn calculate_mood_and_unknown_expressions(&mut self, g: &mut GraphicalMusicSheet) {
+            for i in 0..g.sheet.source_measures.len() {
+                let expressions = g.sheet.source_measures[i].staff_linked_expressions.clone();
+                for (j, staff_expressions) in expressions.iter().enumerate() {
+                    let Some(measure) = Self::measure_at(g, i, j) else { continue };
+                    let mut staff_index_to_use = j;
+                    if !Self::measure_staff_is_visible(g, measure) {
+                        if j == 0 {
+                            // a hidden first staff: words go on the first visible staff (#1621)
+                            let row_len = g.measure_list[i].len();
+                            let visible = (0..row_len).find(|&s| {
+                                Self::measure_at(g, i, s).is_some_and(|m| Self::measure_staff_is_visible(g, m))
+                            });
+                            match visible {
+                                Some(s) => staff_index_to_use = s,
+                                None => continue,
+                            }
+                        } else {
+                            continue;
+                        }
+                    }
+                    for &multi_expression in staff_expressions {
+                        let me = g.sheet.multi_expression(multi_expression);
+                        if !me.mood_list.is_empty() || !me.unknown_list.is_empty() {
+                            self.calculate_mood_and_unknown_expression(g, multi_expression, i, staff_index_to_use);
+                        }
+                    }
+                }
+            }
+        }
+
+        /// Stem up for the main voice and down for others when a staff has several voices.
+        fn calculate_stem_direction_from_voices(g: &mut GraphicalMusicSheet, voice_entry: VoiceEntryIx) {
+            let ve = g.sheet.voice_entry(voice_entry);
+            let sse = ve.parent_source_staff_entry.expect("voice entry without ParentSourceStaffEntry");
+            let sse = g.sheet.source_staff_entry(sse);
+            let direction = if sse.staff_entry_link.is_some() {
+                // a StaffEntryLink: no main/linked voice check
+                Some(if sse.voice_entries.first() == Some(&voice_entry) {
+                    StemDirectionType::Up
+                } else {
+                    StemDirectionType::Down
+                })
+            } else if g.sheet.voice(ve.parent_voice).master.is_some() {
+                Some(StemDirectionType::Down)
+            } else if sse.voice_entries.len() > 1 {
+                Some(StemDirectionType::Up)
+            } else {
+                None
+            };
+            if let Some(direction) = direction {
+                g.sheet.voice_entry_mut(voice_entry).wanted_stem_direction = direction;
+            }
+        }
+
+        /// Takes a stem direction already set on another note of the voice entry's beam.
+        fn set_beam_notes_wanted_stem_directions(g: &mut GraphicalMusicSheet, voice_entry: VoiceEntryIx) {
+            let ve = g.sheet.voice_entry(voice_entry);
+            let Some(&first) = ve.notes.first() else {
+                return;
+            };
+            let Some(beam) = g.sheet.note(first).beam else {
+                return;
+            };
+            let own_staff = g
+                .sheet
+                .source_staff_entry(ve.parent_source_staff_entry.expect("no ParentSourceStaffEntry"))
+                .parent_staff
+                .expect("no ParentStaff");
+            let own_staff_id = g.sheet.staff(own_staff).id();
+            for &note in &g.sheet.beam(beam).notes {
+                let n = g.sheet.note(note);
+                // hidden note heads don't decide the beam direction
+                if n.notehead.as_ref().is_some_and(|h| h.shape() == NoteHeadShape::None) {
+                    continue;
+                }
+                let note_ve = g.sheet.voice_entry(n.voice_entry);
+                if note_ve.wanted_stem_direction != StemDirectionType::Undefined {
+                    let staff = g
+                        .sheet
+                        .source_staff_entry(note_ve.parent_source_staff_entry.expect("no ParentSourceStaffEntry"))
+                        .parent_staff
+                        .expect("no ParentStaff");
+                    if g.sheet.staff(staff).id() == own_staff_id {
+                        let direction = note_ve.wanted_stem_direction;
+                        g.sheet.voice_entry_mut(voice_entry).wanted_stem_direction = direction;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::common::data_objects::{AccidentalEnum, NoteEnum, Pitch};
+        use crate::musical_score::graphical::graphical_music_page::GraphicalMusicPage;
+        use crate::musical_score::graphical::graphical_music_sheet::test_support::{
+            graphical_sheet_from_musicxml, hand_built_sheet,
+        };
+        use crate::musical_score::interfaces::ITransposeCalculator;
+        use std::rc::Rc;
+
+        /// One part; the first measure carries divisions 1, the key, 4/4 and a G clef.
+        fn score(fifths: i32, header: &str, measures: &[&str]) -> String {
+            let mut body = String::new();
+            for (i, m) in measures.iter().enumerate() {
+                let attributes = if i == 0 {
+                    format!(
+                        "<attributes><divisions>1</divisions><key><fifths>{fifths}</fifths></key>\
+                         <time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>"
+                    )
+                } else {
+                    String::new()
+                };
+                body += &format!(r#"<measure number="{}">{attributes}{m}</measure>"#, i + 1);
+            }
+            format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?><score-partwise version="3.1">{header}<part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list><part id="P1">{body}</part></score-partwise>"#
+            )
+        }
+
+        fn note(step: &str, alter: i32, octave: i32, extra: &str) -> String {
+            let alter = if alter != 0 { format!("<alter>{alter}</alter>") } else { String::new() };
+            format!(
+                "<note>{extra}<pitch><step>{step}</step>{alter}<octave>{octave}</octave></pitch><duration>1</duration><type>quarter</type></note>"
+            )
+        }
+
+        /// What `prepareGraphicalMusicSheet` does for the measures, without P1's hooks: graphical
+        /// measures per staff via `createGraphicalMeasure` into `MeasureList`.
+        #[allow(clippy::needless_range_loop)]
+        fn create_measures(g: &mut GraphicalMusicSheet, calc: &mut MusicSheetCalculator) {
+            let mut accidental_calculators = calc.create_accidental_calculators(g);
+            let mut active_clefs = g.initialize_active_clefs();
+            let mut open_lyric_words = Vec::new();
+            let mut open_octave_shifts = Vec::new();
+            for i in 0..g.sheet.source_measures.len() {
+                let sm = SourceMeasureIx::new(i);
+                let mut row = Vec::new();
+                for staff_index in 0..g.sheet.source_measure(sm).complete_number_of_staves() {
+                    let m = calc.create_graphical_measure(
+                        g,
+                        sm,
+                        &mut Vec::new(),
+                        &mut Vec::new(),
+                        &mut accidental_calculators[staff_index],
+                        &mut active_clefs,
+                        &mut open_octave_shifts,
+                        &mut open_lyric_words,
+                        staff_index,
+                        &mut Vec::new(),
+                    );
+                    row.push(m);
+                }
+                g.measure_list.push(row);
+            }
+        }
+
+        fn drawn_accidentals(g: &GraphicalMusicSheet, measure: GraphicalMeasureIx) -> Vec<AccidentalEnum> {
+            let mut result = Vec::new();
+            for &gse in &g[measure].staff_entries {
+                for &gve in &g[gse].graphical_voice_entries {
+                    for &n in &g[gve].notes {
+                        result.push(g[n].drawn_accidental);
+                    }
+                }
+            }
+            result
+        }
+
+        #[test]
+        fn graphical_measures_notes_and_accidentals_in_g_major() {
+            let m1 = [note("F", 1, 4, ""), note("F", 0, 4, ""), note("F", 1, 4, ""), note("G", 0, 4, "")].concat();
+            let m2 = [note("F", 1, 4, ""), note("C", 1, 5, ""), note("C", 1, 5, ""), note("B", -1, 4, "")].concat();
+            let mut g = graphical_sheet_from_musicxml(&score(1, "", &[&m1, &m2]));
+            let mut calc = MusicSheetCalculator::default();
+            create_measures(&mut g, &mut calc);
+            let measures: Vec<GraphicalMeasureIx> = g.measure_list.iter().map(|r| r[0].unwrap()).collect();
+            assert_eq!(g[measures[0]].staff_entries.len(), 4);
+            assert!(!g[measures[0]].has_only_rests);
+            use AccidentalEnum::*;
+            // F# is in the key, F needs a natural, the next F# a sharp again
+            assert_eq!(drawn_accidentals(&g, measures[0]), vec![None, Natural, Sharp, None]);
+            // a new measure resets the in-measure alterations
+            assert_eq!(drawn_accidentals(&g, measures[1]), vec![None, Sharp, None, Flat]);
+            // no transposition: TransposedPitch cleared, halfTone from the source pitch
+            let n =
+                g.sheet.note(g[g[g[g[measures[0]].staff_entries[1]].graphical_voice_entries[0]].notes[0]].source_note);
+            assert!(n.transposed_pitch.is_none());
+            assert_eq!(n.half_tone, n.pitch.as_ref().unwrap().get_half_tone());
+            // each graphical note's box hangs below its voice entry's
+            let gn = g[g[g[measures[0]].staff_entries[0]].graphical_voice_entries[0]].notes[0];
+            let gve_bb = g[g[gn].parent_voice_entry].position_and_shape;
+            assert_eq!(g.boxes[g[gn].position_and_shape].parent(), Some(gve_bb));
+        }
+
+        struct ToD5;
+
+        impl ITransposeCalculator for ToD5 {
+            fn transpose_pitch(&self, _pitch: &Pitch, _key: Option<&KeyInstruction>, _halftones: f64) -> Pitch {
+                Pitch::new(NoteEnum::D, 2, AccidentalEnum::None)
+            }
+
+            fn transpose_key(&self, key: &mut KeyInstruction, _transpose: f64) {
+                *key = KeyInstruction::new(key.key() + 2, key.mode());
+            }
+        }
+
+        #[test]
+        fn transposition_writes_transposed_pitch_and_half_tone() {
+            let m1 = [note("C", 0, 4, ""), note("E", 0, 4, ""), note("G", 0, 4, ""), note("C", 0, 5, "")].concat();
+            let mut g = graphical_sheet_from_musicxml(&score(0, "", &[&m1]));
+            g.sheet.transpose = 2.0;
+            let mut calc = MusicSheetCalculator { transpose_calculator: Some(Rc::new(ToD5)), ..Default::default() };
+            let accidental_calculators = calc.create_accidental_calculators(&mut g);
+            assert_eq!(accidental_calculators[0].active_key_instruction().unwrap().key(), 2);
+            create_measures(&mut g, &mut calc);
+            let measure = g.measure_list[0][0].unwrap();
+            let d5 = Pitch::new(NoteEnum::D, 2, AccidentalEnum::None);
+            for &gse in &g[measure].staff_entries {
+                let gn = g[g[gse].graphical_voice_entries[0]].notes[0];
+                let n = g.sheet.note(g[gn].source_note);
+                assert_eq!(n.transposed_pitch.as_ref().map(Pitch::get_half_tone), Some(d5.get_half_tone()));
+                assert_eq!(n.half_tone, d5.get_half_tone());
+            }
+            // without a transpose calculator the pitch stays (OSMD only logs)
+            let mut g = graphical_sheet_from_musicxml(&score(0, "", &[&m1]));
+            g.sheet.transpose = 2.0;
+            let mut calc = MusicSheetCalculator::default();
+            create_measures(&mut g, &mut calc);
+            let gse = g[g.measure_list[0][0].unwrap()].staff_entries[1];
+            let n = g.sheet.note(g[g[g[gse].graphical_voice_entries[0]].notes[0]].source_note);
+            assert_eq!(
+                n.transposed_pitch.as_ref().map(Pitch::get_half_tone),
+                n.pitch.as_ref().map(Pitch::get_half_tone)
+            );
+        }
+
+        #[test]
+        fn empty_measure_is_filled_with_a_whole_rest() {
+            let m1 = [note("C", 0, 4, ""), note("E", 0, 4, ""), note("G", 0, 4, ""), note("C", 0, 5, "")].concat();
+            let rest = "<note><rest/><duration>4</duration><type>whole</type></note>";
+            let xml = score(0, "", &[&m1, rest])
+                .replace(&format!(r#"<measure number="2">{rest}</measure>"#), r#"<measure number="2"></measure>"#);
+            let mut g = graphical_sheet_from_musicxml(&xml);
+            g.sheet.rules.fill_empty_measures_with_whole_rest = FillEmptyMeasuresWithWholeRests::YesInvisible;
+            let mut calc = MusicSheetCalculator::default();
+            create_measures(&mut g, &mut calc);
+            let measure = g.measure_list[1][0].expect("graphical measure for the empty measure");
+            assert_eq!(g[measure].staff_entries.len(), 1);
+            let gve = g[g[measure].staff_entries[0]].graphical_voice_entries[0];
+            let rest_note = g.sheet.note(g[g[gve].notes[0]].source_note);
+            assert!(rest_note.is_rest() && rest_note.is_whole_measure_rest && !rest_note.print_object);
+            assert!(g[measure].has_only_rests);
+        }
+
+        #[test]
+        fn tie_directions() {
+            let chord = [
+                note("C", 0, 4, "")
+                    .replace("<type>", r#"<tie type="start"/><type>"#)
+                    .replace("</type>", r#"</type><notations><tied type="start"/></notations>"#),
+                note("E", 0, 4, "<chord/>")
+                    .replace("<type>", r#"<tie type="start"/><type>"#)
+                    .replace("</type>", r#"</type><notations><tied type="start"/></notations>"#),
+                note("C", 0, 4, "")
+                    .replace("<type>", r#"<tie type="stop"/><type>"#)
+                    .replace("</type>", r#"</type><notations><tied type="stop"/></notations>"#),
+                note("E", 0, 4, "<chord/>")
+                    .replace("<type>", r#"<tie type="stop"/><type>"#)
+                    .replace("</type>", r#"</type><notations><tied type="stop"/></notations>"#),
+                note("G", 0, 4, ""),
+                note("G", 0, 4, ""),
+            ]
+            .concat();
+            let mut g = graphical_sheet_from_musicxml(&score(0, "", &[&chord]));
+            let mut calc = MusicSheetCalculator::default();
+            create_measures(&mut g, &mut calc);
+            let gse = g[g.measure_list[0][0].unwrap()].staff_entries[0];
+            let gve = g[gse].graphical_voice_entries[0];
+            let ties: Vec<TieIx> = g[gve].notes.iter().filter_map(|&n| g.sheet.note(g[n].source_note).tie).collect();
+            assert_eq!(ties.len(), 2);
+            g[gse].ties = ties.clone();
+            calc.set_tie_directions(&mut g, Some(gse));
+            let direction_of = |g: &GraphicalMusicSheet, step: NoteEnum| {
+                let tie = *ties
+                    .iter()
+                    .find(|&&t| {
+                        g.sheet.note(g.sheet.tie(t).notes[0]).pitch.as_ref().unwrap().fundamental_note() == step
+                    })
+                    .unwrap();
+                g.sheet.tie(tie).tie_direction
+            };
+            assert_eq!(direction_of(&g, NoteEnum::E), PlacementEnum::Above);
+            assert_eq!(direction_of(&g, NoteEnum::C), PlacementEnum::Below);
+            // a single tie in voice 1 keeps an undefined direction
+            g.sheet.tie_mut(ties[0]).tie_direction = PlacementEnum::NotYetDefined;
+            g[gse].ties = vec![ties[0]];
+            calc.set_tie_directions(&mut g, Some(gse));
+            assert_eq!(g.sheet.tie(ties[0]).tie_direction, PlacementEnum::NotYetDefined);
+        }
+
+        #[test]
+        fn vertical_containers_and_relative_positions_from_timestamps() {
+            let m = [note("C", 0, 4, ""), note("D", 0, 4, ""), note("E", 0, 4, ""), note("F", 0, 4, "")].concat();
+            let mut g = graphical_sheet_from_musicxml(&score(0, "", &[&m, &m]));
+            let mut calc = MusicSheetCalculator::default();
+            create_measures(&mut g, &mut calc);
+            calc.calculate_vertical_containers_list(&mut g);
+            calc.set_indices_to_vertical_graphical_containers(&mut g);
+            let containers = g.vertical_graphical_staff_entry_containers.clone();
+            assert_eq!(containers.len(), 8);
+            for (i, &c) in containers.iter().enumerate() {
+                assert_eq!(g[c].index, Some(i));
+                assert_eq!(g[c].absolute_timestamp.real_value(), i as f64 * 0.25);
+                let gse = g[c].staff_entries[0].unwrap();
+                assert_eq!(g[gse].parent_vertical_container, Some(c));
+            }
+            // staff entries at x 0, 10, 20, 30 in measures at x 0 and 40
+            for (mi, row) in g.measure_list.clone().iter().enumerate() {
+                let m = row[0].unwrap();
+                let mbb = g[m].position_and_shape;
+                g.boxes[mbb].set_relative_position(PointF2D::new(40.0 * mi as f64, 0.0));
+                for (k, gse) in g[m].staff_entries.clone().into_iter().enumerate() {
+                    let bb = g[gse].position_and_shape;
+                    g.boxes[bb].set_relative_position(PointF2D::new(10.0 * k as f64, 0.0));
+                }
+            }
+            let system = crate::musical_score::graphical::music_system::MusicSystem::create(&mut g, 0);
+            let sl = crate::musical_score::graphical::staff_line::StaffLine::create(&mut g, system, StaffIx(0));
+            for row in g.measure_list.clone() {
+                g[row[0].unwrap()].parent_staff_line = Some(sl);
+            }
+            // halfway between the 2nd and 3rd entry of measure 1
+            let p = calc.get_relative_position_in_staff_line_from_timestamp(
+                &g,
+                Fraction::of(3.0, 8.0),
+                0,
+                sl,
+                false,
+                0.0,
+                false,
+            );
+            assert_eq!(p, PointF2D::new(15.0, 0.0));
+            // across the bar line: the right entry is in the next measure
+            let p = calc.get_relative_position_in_staff_line_from_timestamp(
+                &g,
+                Fraction::of(7.0, 8.0),
+                0,
+                sl,
+                false,
+                0.0,
+                false,
+            );
+            assert_eq!(p, PointF2D::new(35.0, 0.0));
+            assert_eq!(calc.get_relative_x_position_from_timestamp(&g, Fraction::of(5.0, 4.0)), 50.0);
+            assert_eq!(calc.get_first_left_not_null_staff_entry_from_container(&g, 3, 1, false), None);
+        }
+
+        #[test]
+        fn sheet_and_page_labels() {
+            let header = r#"<work><work-title>Title</work-title></work><identification><creator type="composer">Comp</creator><creator type="lyricist">Lyr</creator></identification>"#;
+            let m = [note("C", 0, 4, ""), note("D", 0, 4, ""), note("E", 0, 4, ""), note("F", 0, 4, "")].concat();
+            let mut g = graphical_sheet_from_musicxml(&score(0, header, &[&m]));
+            g.sheet.page_width = 100.0;
+            let mut calc = MusicSheetCalculator::default();
+            calc.calculate_sheet_label_bounding_boxes(&mut g);
+            let title = g.title.expect("title label");
+            assert!(g[title].label.is_credit_label);
+            // half-width measurer: 5 chars * 0.5 * height 4 = 10 wide, centered at the bottom
+            let bb = g[title].position_and_shape;
+            assert_eq!((g.boxes[bb].border_left(), g.boxes[bb].border_right()), (-5.0, 5.0));
+            let page = GraphicalMusicPage::create(&mut g);
+            calc.calculate_page_labels(&mut g, page);
+            assert_eq!(rel(&g, bb), PointF2D::new(50.0, 9.0));
+            let composer = g.composer.expect("composer label");
+            let lyricist = g.lyricist.expect("lyricist label");
+            // no systems: the first system's top margin defaults to 10
+            assert_eq!(rel(&g, label_box(&g, composer)), PointF2D::new(100.0 - g.sheet.rules.page_right_margin, 8.0));
+            // the lyricist is not placed lower than the composer
+            let lyricist_bb = label_box(&g, lyricist);
+            assert_eq!(rel(&g, lyricist_bb), PointF2D::new(5.0, 8.0));
+            assert_eq!(g[page].labels, vec![title, composer, lyricist]);
+            assert_eq!(g.boxes[lyricist_bb].parent(), Some(g[page].position_and_shape));
+            // switching titles off clears the label
+            g.sheet.rules.render_title = false;
+            calc.calculate_sheet_label_bounding_boxes(&mut g);
+            assert_eq!(g.title, None);
+        }
+
+        #[test]
+        fn lyric_dashes_spread_over_the_gap() {
+            let mut hb = hand_built_sheet();
+            let mut calc = MusicSheetCalculator::default();
+            let sl = hb.staff_line;
+            calc.calculate_dashes(&mut hb.g, sl, 0.0, 40.0, 3.0);
+            let xs: Vec<f64> = hb.g[sl].lyrics_dashes.iter().map(|&d| rel(&hb.g, label_box(&hb.g, d)).x).collect();
+            assert_eq!(xs, vec![10.0, 30.0]);
+            assert_eq!(calc.staff_lines_with_lyric_words, vec![sl]);
+            // a short gap: one dash in the middle; a very short one: a smaller dash, moved up
+            hb.g[sl].lyrics_dashes.clear();
+            calc.calculate_dashes(&mut hb.g, sl, 0.0, 20.0, 3.0);
+            calc.calculate_dashes(&mut hb.g, sl, 0.0, 0.5, 3.0);
+            let dashes = hb.g[sl].lyrics_dashes.clone();
+            assert_eq!(rel(&hb.g, label_box(&hb.g, dashes[0])), PointF2D::new(10.0, 3.0));
+            assert_eq!(hb.g[dashes[1]].label.font_height, Some(1.6));
+            assert_eq!(rel(&hb.g, label_box(&hb.g, dashes[1])), PointF2D::new(0.25, 3.0 - 0.16));
+            assert_eq!(hb.g.boxes[label_box(&hb.g, dashes[1])].parent(), Some(hb.g[sl].position_and_shape));
+            // underscores
+            calc.calculate_single_lyric_word_with_underscore(&mut hb.g, sl, 1.0, 4.0, 2.0);
+            let line = &hb.g[sl].lyric_lines[0];
+            assert_eq!((line.start, line.end), (PointF2D::new(1.0, 2.0), PointF2D::new(4.0, 2.0)));
+        }
+
+        fn set_borders(g: &mut GraphicalMusicSheet, bb: BoundingBoxIx, top: f64, bottom: f64) {
+            let b = &mut g.boxes[bb];
+            b.set_border_left(-0.5);
+            b.set_border_right(0.5);
+            b.set_border_top(top);
+            b.set_border_bottom(bottom);
+            b.set_border_margin_left(-0.5);
+            b.set_border_margin_right(0.5);
+            b.set_border_margin_top(top);
+            b.set_border_margin_bottom(bottom);
+        }
+
+        #[test]
+        fn rest_placement_against_notes_of_the_other_voice() {
+            // voice 1: a quarter rest; voice 2: a note at the rest's position
+            let m = format!(
+                "<note><rest/><duration>1</duration><voice>1</voice><type>quarter</type></note>{}<backup><duration>2</duration></backup>{}",
+                note("G", 0, 4, "").replace("<type>", "<voice>1</voice><type>"),
+                [note("E", 0, 4, ""), note("E", 0, 4, "")].concat().replace("<type>", "<voice>2</voice><type>"),
+            );
+            let mut g = graphical_sheet_from_musicxml(&score(0, "", &[&m]));
+            let mut calc = MusicSheetCalculator::default();
+            create_measures(&mut g, &mut calc);
+            let measure = g.measure_list[0][0].unwrap();
+            let gse = g[measure].staff_entries[0];
+            let gves = g[gse].graphical_voice_entries.clone();
+            assert_eq!(gves.len(), 2);
+            let rest = g[gves[0]].notes[0];
+            let other = g[gves[1]].notes[0];
+            let (rest_bb, other_bb) = (g[rest].position_and_shape, g[other].position_and_shape);
+            set_borders(&mut g, rest_bb, -1.0, 1.0);
+            set_borders(&mut g, other_bb, -0.5, 0.5);
+            g.boxes[other_bb].set_relative_position(PointF2D::new(0.0, 3.0));
+            g.boxes[rest_bb].set_relative_position(PointF2D::new(0.0, 2.5));
+            calc.optimize_rest_note_placement(&mut g, gse, measure);
+            let other_is_linked = {
+                let ve = g.sheet.note(g[other].source_note).voice_entry;
+                g.sheet.voice(g.sheet.voice_entry(ve).parent_voice).master.is_some()
+            };
+            // collision: the rest goes above the other voice's top margin (2.5), with 0.5 more
+            // space if that is a linked voice
+            let expected = if other_is_linked { 2.5 - 1.0 - 0.5 } else { 2.5 - 1.0 };
+            assert_eq!(rel(&g, rest_bb), PointF2D::new(0.0, expected));
+        }
+
+        #[test]
+        fn stem_directions_from_voices_and_beams() {
+            let beamed = |step: &str, b: &str| {
+                note(step, 0, 4, "").replace("</type>", &format!(r#"</type><beam number="1">{b}</beam>"#))
+            };
+            let m = [
+                beamed("C", "begin").replace("<duration>1</duration>", "<duration>1</duration><voice>1</voice>"),
+                beamed("D", "end").replace("<duration>1</duration>", "<duration>1</duration><voice>1</voice>"),
+                "<backup><duration>2</duration></backup>".to_string(),
+                note("A", 0, 3, "").replace("<duration>1</duration>", "<duration>2</duration><voice>2</voice>"),
+            ]
+            .concat();
+            let mut g = graphical_sheet_from_musicxml(&score(0, "", &[&m]));
+            let sm = &g.sheet.source_measures[0];
+            let first_container = sm.vertical_source_staff_entry_containers[0];
+            let sse = g.sheet.vertical_container(first_container).staff_entries[0].unwrap();
+            let ves = g.sheet.source_staff_entry(sse).voice_entries.clone();
+            assert_eq!(ves.len(), 2);
+            MusicSheetCalculator::calculate_stem_direction_from_voices(&mut g, ves[0]);
+            MusicSheetCalculator::calculate_stem_direction_from_voices(&mut g, ves[1]);
+            assert_eq!(g.sheet.voice_entry(ves[0]).wanted_stem_direction, StemDirectionType::Up);
+            let linked = g.sheet.voice(g.sheet.voice_entry(ves[1]).parent_voice).master.is_some();
+            let expected = if linked { StemDirectionType::Down } else { StemDirectionType::Up };
+            assert_eq!(g.sheet.voice_entry(ves[1]).wanted_stem_direction, expected);
+            // the second beam note takes the first one's direction
+            let beam = g.sheet.note(g.sheet.voice_entry(ves[0]).notes[0]).beam.expect("beam");
+            let second = g.sheet.note(g.sheet.beam(beam).notes[1]).voice_entry;
+            assert_eq!(g.sheet.voice_entry(second).wanted_stem_direction, StemDirectionType::Undefined);
+            MusicSheetCalculator::set_beam_notes_wanted_stem_directions(&mut g, second);
+            assert_eq!(g.sheet.voice_entry(second).wanted_stem_direction, StemDirectionType::Up);
+        }
     }
 }
