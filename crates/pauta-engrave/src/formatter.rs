@@ -254,7 +254,7 @@ impl Formatter {
             Beam::draw(vf, beam, ctx)?;
         }
 
-        Voice::get_bounding_box(vf, voice)
+        Voice::get_bounding_box_ctx(vf, voice, Some(ctx))
     }
 
     /// `Formatter.FormatAndDrawTab(ctx, tabstave, stave, tabnotes, notes, autobeam, params)`: tab

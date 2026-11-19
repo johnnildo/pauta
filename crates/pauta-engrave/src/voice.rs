@@ -128,12 +128,17 @@ impl Voice {
 
     /// `getBoundingBox()`: computed once (puts every tickable on the voice's stave).
     pub fn get_bounding_box(vf: &mut Vf, voice: VoiceId) -> vex::Result<Option<BoundingBox>> {
+        Voice::get_bounding_box_ctx(vf, voice, None)
+    }
+
+    /// `getBoundingBox()` where `ctx` is the voice stave's context (see `Note::set_stave_ctx`).
+    pub fn get_bounding_box_ctx(vf: &mut Vf, voice: VoiceId, mut ctx: Option<&mut dyn RenderContext>) -> vex::Result<Option<BoundingBox>> {
         if vf[voice].bounding_box.is_none() {
             let stave = vf[voice].stave.ok_or_else(|| RuntimeError::new("NoStave", "Can't get bounding box without stave."))?;
             let mut bounding_box: Option<BoundingBox> = None;
             let tickables = vf[voice].tickables.clone();
             for t in tickables {
-                Note::set_stave(vf, t, stave);
+                Note::set_stave_ctx(vf, t, stave, ctx.as_deref_mut().map(|c| c as &mut dyn RenderContext));
                 Note::format_stave(vf, t);
                 let Some(bb) = vf[t].get_bounding_box(vf) else { continue };
                 match bounding_box.as_mut() {
