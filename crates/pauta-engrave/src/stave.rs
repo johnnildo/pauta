@@ -14,6 +14,11 @@ use crate::keysignature::KeySignature;
 use crate::render_context::RenderContext;
 use crate::stavebarline::{Barline, BarlineType};
 use crate::stavemodifier::{Position, StaveModifier, StaveModifierKind};
+use crate::staverepetition::{Repetition, RepetitionType};
+use crate::stavesection::StaveSection;
+use crate::stavetempo::{StaveTempo, Tempo};
+use crate::stavetext::{StaveText, StaveTextOptions};
+use crate::stavevolta::{Volta, VoltaType};
 use crate::tables;
 use crate::timesignature::TimeSignature;
 use crate::vex;
@@ -96,6 +101,8 @@ pub struct Stave {
     pub height: f64,
     /// See the module docs.
     pub bottom_line_y_line: Option<BottomLine>,
+    /// A `TabStave` (tabstave.js), whose `getYForGlyphs` is overridden.
+    pub tab: bool,
 }
 
 /// What OSMD's `getBottomLineY` replacement reads.
@@ -129,6 +136,7 @@ impl Stave {
             bounds: StaveBounds { x, y, w: width, h: 0.0 },
             height: 0.0,
             bottom_line_y_line: None,
+            tab: false,
         };
         stave.reset_lines();
 
@@ -348,32 +356,39 @@ impl Stave {
         start_x
     }
 
-    // TODO(port): staverepetition.js, stavevolta.js, stavesection.js, stavetempo.js and
-    // stavetext.js. The five setters below push the modifier those modules construct.
-
-    pub fn set_repetition_type_left(&mut self, _type_: f64, _y: f64) -> &mut Self {
-        todo!("staverepetition.js: self.modifiers.push(Repetition::new(type_, self.x, y))")
+    pub fn set_repetition_type_left(&mut self, type_: RepetitionType, y: f64) -> &mut Self {
+        self.modifiers.push(Repetition::new(type_, self.x, y));
+        self
     }
 
-    pub fn set_repetition_type_right(&mut self, _type_: f64, _y: f64) -> &mut Self {
-        todo!("staverepetition.js: self.modifiers.push(Repetition::new(type_, self.x, y))")
+    pub fn set_repetition_type_right(&mut self, type_: RepetitionType, y: f64) -> &mut Self {
+        self.modifiers.push(Repetition::new(type_, self.x, y));
+        self
     }
 
-    pub fn set_volta_type(&mut self, _type_: f64, _number_t: &str, _y: f64) -> &mut Self {
-        todo!("stavevolta.js: self.modifiers.push(Volta::new(type_, number_t, self.x, y))")
+    pub fn set_volta_type(&mut self, type_: VoltaType, number_t: &str, y: f64) -> &mut Self {
+        self.modifiers.push(Volta::new(type_, number_t, self.x, y));
+        self
     }
 
-    /// `setSection(section, y, xOffset = 0, fontSize = 12)`.
-    pub fn set_section(&mut self, _section: &str, _y: f64, _x_offset: Option<f64>, _font_size: Option<f64>) -> &mut Self {
-        todo!("stavesection.js: StaveSection::new(section, self.x + x_offset, y), font.size = font_size, push")
+    /// `setSection(section, y, xOffset = 0, fontSize = 12)` (VexFlowPatch adds the last two).
+    pub fn set_section(&mut self, section: &str, y: f64, x_offset: Option<f64>, font_size: Option<f64>) -> &mut Self {
+        let mut stave_section = StaveSection::new(section, self.x + x_offset.unwrap_or(0.0), y);
+        if let StaveModifierKind::StaveSection(s) = &mut stave_section.kind {
+            s.font.size = font_size.unwrap_or(12.0);
+        }
+        self.modifiers.push(stave_section);
+        self
     }
 
-    pub fn set_tempo(&mut self, _y: f64) -> &mut Self {
-        todo!("stavetempo.js: self.modifiers.push(StaveTempo::new(tempo, self.x, y)); add the tempo argument")
+    pub fn set_tempo(&mut self, tempo: Tempo, y: f64) -> &mut Self {
+        self.modifiers.push(StaveTempo::new(tempo, self.x, y));
+        self
     }
 
-    pub fn set_text(&mut self, _text: &str, _position: f64) -> &mut Self {
-        todo!("stavetext.js: self.modifiers.push(StaveText::new(text, position, options)); add options")
+    pub fn set_text(&mut self, text: &str, position: Position, options: StaveTextOptions) -> &mut Self {
+        self.modifiers.push(StaveText::new(text, position, options));
+        self
     }
 
     pub fn get_height(&self) -> f64 {
@@ -435,6 +450,9 @@ impl Stave {
     }
 
     pub fn get_y_for_glyphs(&self) -> f64 {
+        if self.tab {
+            return self.get_y_for_line(2.5);
+        }
         self.get_y_for_line(3.0)
     }
 
