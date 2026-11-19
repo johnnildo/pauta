@@ -35,6 +35,7 @@ pub mod graphical_unknown_expression;
 pub mod graphical_voice_entry;
 pub mod ix;
 pub mod music_sheet_calculator;
+mod music_sheet_calculator_p2_stubs;
 pub mod music_sheet_drawer;
 pub mod music_symbol;
 pub mod music_system;
