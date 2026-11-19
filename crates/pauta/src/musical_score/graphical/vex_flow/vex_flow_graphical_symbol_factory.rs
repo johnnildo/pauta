@@ -129,12 +129,19 @@ pub fn create_graphical_technical_instruction(
 }
 
 pub fn create_in_staff_clef(
-    _g: &mut GraphicalMusicSheet,
-    _graphical_staff_entry: GraphicalStaffEntryIx,
-    _clef_instruction: &ClefInstruction,
+    g: &mut GraphicalMusicSheet,
+    graphical_staff_entry: GraphicalStaffEntryIx,
+    clef_instruction: &ClefInstruction,
 ) {
-    // PHASE B: VexFlowGraphicalSymbolFactory.createInStaffClef: se.vfClefBefore =
-    // new VF.ClefNote(VexFlowConverter.Clef(clef, "small"))
+    let vf_clef_params = super::vex_flow_converter::clef(clef_instruction, "small");
+    let clef_note = pauta_engrave::clefnote::ClefNote::new(
+        &vf_clef_params.type_,
+        Some(&vf_clef_params.size),
+        vf_clef_params.annotation.as_deref(),
+    )
+    .expect("new VF.ClefNote");
+    let id = g.vf.add_note(clef_note);
+    g[graphical_staff_entry].vf.vf_clef_before = Some(id);
 }
 
 /// The chord symbols of the source staff entry, side by side above (or below) the entry; over

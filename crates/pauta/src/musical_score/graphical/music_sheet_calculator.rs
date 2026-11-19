@@ -9,7 +9,7 @@
 //! argument; `rules` are `g.sheet.rules`. The static `symbolFactory` is the module
 //! `vex_flow::vex_flow_graphical_symbol_factory`, the static `TextMeasurer` is
 //! `GraphicalMusicSheet::text_measurer`; `transposeCalculator` is the `transpose_calculator`
-//! field (unset by default); `stafflineNoteCalculator` (VexFlow) is a pair of `PHASE B` hooks.
+//! field (unset by default); `stafflineNoteCalculator` is `GraphicalMusicSheet::staffline_note_calculator`.
 //!
 //! OSMD exceptions nothing catches (`updateInRange` on an inverted range) panic here.
 
@@ -35,6 +35,7 @@ use crate::musical_score::graphical::music_system_builder::MusicSystemBuilder;
 use crate::musical_score::graphical::octave_shift_params::OctaveShiftParams;
 use crate::musical_score::graphical::sky_bottom_line_calculator::SkyBottomLineCalculator;
 use crate::musical_score::graphical::staff_line::StaffLine;
+use crate::musical_score::graphical::vex_flow::vexflow_staffline_note_calculator::VexflowStafflineNoteCalculator;
 use crate::musical_score::interfaces::ITransposeCalculator;
 use crate::musical_score::ix::*;
 use crate::musical_score::label::Label;
@@ -397,15 +398,18 @@ impl MusicSheetCalculator {
         // PHASE B: VexFlowMusicSheetCalculator.handleTuplet (VexFlowMeasure.handleTuplet)
     }
 
+    /// `VexFlowMusicSheetCalculator.layoutVoiceEntry`: percussion notes onto their staff line.
     pub fn layout_voice_entry(
         &mut self,
-        _g: &mut GraphicalMusicSheet,
+        g: &mut GraphicalMusicSheet,
         _voice_entry: VoiceEntryIx,
-        _graphical_notes: &mut [GraphicalNoteIx],
+        graphical_notes: &mut [GraphicalNoteIx],
         _graphical_staff_entry: GraphicalStaffEntryIx,
         _has_pitched_note: bool,
     ) {
-        // PHASE B: VexFlowMusicSheetCalculator.layoutVoiceEntry (VexflowStafflineNoteCalculator.positionNote)
+        for note in graphical_notes.iter_mut() {
+            *note = VexflowStafflineNoteCalculator::position_note(g, *note);
+        }
     }
 
     pub fn layout_staff_entry(&mut self, _g: &mut GraphicalMusicSheet, _graphical_staff_entry: GraphicalStaffEntryIx) {
@@ -810,8 +814,9 @@ impl MusicSheetCalculator {
             g[se].graphical_ties.clear();
         }
         self.staff_entries_with_graphical_ties.clear();
-        // PHASE B: overridden by VexFlowMusicSheetCalculator.clearRecreatedObjects: new
-        // VexflowStafflineNoteCalculator, and VexFlowMeasure.clean() on every measure.
+        // VexFlowMusicSheetCalculator.clearRecreatedObjects
+        g.staffline_note_calculator = VexflowStafflineNoteCalculator::default();
+        // PHASE B: VexFlowMeasure.clean() on every measure of the measure list.
     }
 
     /// Not implemented in OSMD (logs only).
@@ -2380,6 +2385,7 @@ mod part2 {
     use crate::musical_score::graphical::octave_shift_params::OctaveShiftParams;
     use crate::musical_score::graphical::sky_bottom_line_calculator::SkyBottomLineCalculator;
     use crate::musical_score::graphical::vex_flow::vex_flow_graphical_symbol_factory as symbol_factory;
+    use crate::musical_score::graphical::vex_flow::vexflow_staffline_note_calculator::VexflowStafflineNoteCalculator;
     use crate::musical_score::ix::*;
     use crate::musical_score::label::Label;
     use crate::musical_score::voice_data::expressions::{OctaveEnum, PlacementEnum};
@@ -2544,19 +2550,16 @@ mod part2 {
         }
 
         /// `MusicSheetCalculator.stafflineNoteCalculator.trackNote(graphicalNote)`.
-        pub fn staffline_note_calculator_track_note(_g: &mut GraphicalMusicSheet, _graphical_note: GraphicalNoteIx) {
-            // PHASE B: VexflowStafflineNoteCalculator.trackNote (records the note's pitch per staff for
-            // the percussion one-line layout)
+        pub fn staffline_note_calculator_track_note(g: &mut GraphicalMusicSheet, graphical_note: GraphicalNoteIx) {
+            VexflowStafflineNoteCalculator::track_note(g, graphical_note);
         }
 
         /// `MusicSheetCalculator.stafflineNoteCalculator.getStafflineUniquePositionCount(staffIndex)`.
-        /// NaN until phase B, so the percussion one-line cutoff only applies with cutoff -1.
         pub fn staffline_note_calculator_get_staffline_unique_position_count(
-            _g: &GraphicalMusicSheet,
-            _staff_index: usize,
+            g: &GraphicalMusicSheet,
+            staff_index: usize,
         ) -> f64 {
-            // PHASE B: VexflowStafflineNoteCalculator.getStafflineUniquePositionCount
-            f64::NAN
+            g.staffline_note_calculator.get_staffline_unique_position_count(staff_index) as f64
         }
 
         pub fn reset_y_position_for_lead_sheet(g: &mut GraphicalMusicSheet, psi: BoundingBoxIx) {

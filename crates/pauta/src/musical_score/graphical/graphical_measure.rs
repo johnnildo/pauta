@@ -69,7 +69,10 @@ pub struct GraphicalMeasure {
 /// `vfbeams`, `tuplets: {[voiceID]: [Tuplet, VexFlowVoiceEntry[]][]}`, `vftuplets`;
 /// `VexFlowMultiRestMeasure`/`VexFlowTabMeasure`: `multiRestElement`, `multiRestElementSVG`.
 #[derive(Clone, Debug, Default)]
-pub struct VexFlowMeasurePart {}
+pub struct VexFlowMeasurePart {
+    /// `stave` (`getVFStave()`); created by `resetLayout`.
+    pub stave: Option<pauta_engrave::vf::StaveId>,
+}
 
 impl GraphicalMeasure {
     /// `new VexFlowMeasure(staff, sourceMeasure, staffLine)` (and the multi-rest and tab

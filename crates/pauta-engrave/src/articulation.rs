@@ -37,6 +37,9 @@ pub struct Articulation {
     /// `breathMarkDistance` (VexFlowPatch): how far towards the next note (or the stave end) a
     /// breath mark sits, 0.8 = 80 %. OSMD sets it from `EngravingRules.BreathMarkDistance`.
     pub breath_mark_distance: f64,
+    /// Set by OSMD, which replaces `getWidth` on accent instances with `() => 0` (no extra
+    /// spacing); `Modifier::get_width` returns it instead of the width.
+    pub width_override: Option<f64>,
     pub articulation: ArticulationCode,
     pub glyph: Glyph,
 }
@@ -225,6 +228,7 @@ impl Articulation {
                 type_: type_.to_string(),
                 render_options,
                 breath_mark_distance: 0.8,
+                width_override: None,
                 articulation,
                 glyph,
             })),

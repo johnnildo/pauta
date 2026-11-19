@@ -31,6 +31,7 @@ use crate::musical_score::graphical::engraving_rules::{EngravingRules, PageForma
 use crate::musical_score::graphical::graphical_music_sheet::GraphicalMusicSheet;
 use crate::musical_score::graphical::music_sheet_calculator::MusicSheetCalculator;
 use crate::musical_score::graphical::music_sheet_drawer::MusicSheetDrawer;
+use crate::musical_score::graphical::vex_flow::vex_flow_text_measurer::VexFlowTextMeasurer;
 use crate::musical_score::interfaces::ITextMeasurer;
 use crate::musical_score::music_sheet::MusicSheet;
 use crate::musical_score::score_io::music_sheet_reader::MusicSheetReader;
@@ -38,9 +39,6 @@ use crate::musical_score::score_io::music_symbol_modules::tempos_calculator::Tem
 use crate::musical_score::voice_data::expressions::AbstractExpression;
 use crate::open_sheet_music_display::cursor::Cursor;
 use crate::open_sheet_music_display::osmd_options::{CursorOptions, CursorType, IOSMDOptions, OSMDOptions};
-
-use crate::common::enums::FontStyles;
-use crate::common::enums::Fonts;
 
 /// What `load` accepts: a string, or raw file bytes (OSMD's `Blob`).
 #[derive(Clone, Copy, Debug)]
@@ -54,35 +52,6 @@ pub enum LoadContent<'a> {
 pub struct PageBackendSize {
     pub width: f64,
     pub height: f64,
-}
-
-/// Stands in for `VexFlowTextMeasurer` until phase B: every text is 0 wide.
-// PHASE B: VexFlowTextMeasurer (pauta-engrave's TextMeasurer) as the default measurer.
-pub struct PendingTextMeasurer;
-
-impl ITextMeasurer for PendingTextMeasurer {
-    fn font_size(&self) -> f64 {
-        20.0
-    }
-
-    fn font_size_standard(&self) -> f64 {
-        20.0
-    }
-
-    fn compute_text_width_to_height_ratio(
-        &self,
-        _text: &str,
-        _font: Option<Fonts>,
-        _style: Option<FontStyles>,
-        _font_family: Option<&str>,
-        _font_size: Option<f64>,
-    ) -> f64 {
-        0.0
-    }
-
-    fn set_font_size(&mut self, font_size: f64) -> f64 {
-        font_size
-    }
 }
 
 pub struct OpenSheetMusicDisplay {
@@ -126,10 +95,9 @@ fn identity_xml(xml: &str) -> String {
 }
 
 impl OpenSheetMusicDisplay {
-    /// `new OpenSheetMusicDisplay(container)` with the standard options and the placeholder
-    /// text measurer.
+    /// `new OpenSheetMusicDisplay(container)` with the standard options.
     pub fn new() -> Self {
-        Self::with_text_measurer(Box::new(PendingTextMeasurer))
+        Self::with_text_measurer(Box::new(VexFlowTextMeasurer::new(&EngravingRules::default())))
     }
 
     pub fn with_text_measurer(text_measurer: Box<dyn ITextMeasurer>) -> Self {
@@ -305,9 +273,10 @@ impl OpenSheetMusicDisplay {
     }
 
     fn update_graphic_with(&mut self, sheet: MusicSheet) {
-        let text_measurer = self.text_measurer.take().unwrap_or_else(|| Box::new(PendingTextMeasurer));
-        // `new VexFlowMusicSheetCalculator(rules)`, `new GraphicalMusicSheet(sheet, calc)`
-        // PHASE B: VexFlowMusicSheetCalculator's constructor sets MusicSheetCalculator.TextMeasurer
+        // `new VexFlowMusicSheetCalculator(rules)` sets `MusicSheetCalculator.TextMeasurer` to a
+        // new VexFlowTextMeasurer; a measurer the caller set is kept instead
+        let text_measurer: Box<dyn ITextMeasurer> =
+            self.text_measurer.take().unwrap_or_else(|| Box::new(VexFlowTextMeasurer::new(&sheet.rules)));
         let mut calculator = MusicSheetCalculator::default();
         let mut g = GraphicalMusicSheet::new(sheet, text_measurer);
         calculator.initialize(&mut g);

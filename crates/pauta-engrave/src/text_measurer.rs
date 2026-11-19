@@ -147,6 +147,37 @@ impl TextMeasurer {
         }
     }
 
+    /// Canvas `measureText(text).width` (not in VexFlow: OSMD's `VexFlowTextMeasurer` measures
+    /// label widths on a 2D canvas): the advance sum of the shaped text, unrounded. Unlike SVG
+    /// text, canvas text keeps its white space (each white-space character becomes a space).
+    pub fn advance_width(&self, text: &str, font: &CssFont) -> f64 {
+        let text: String = text.chars().map(|c| if matches!(c, '\t' | '\n' | '\r' | '\u{c}') { ' ' } else { c }).collect();
+        let size = effective_size(font.size_px());
+        if text.is_empty() || size.is_nan() || size <= 0.0 {
+            return 0.0;
+        }
+        let style = Style { weight: parse_weight(&font.weight), italic: is_italic(&font.style) };
+        let mut families = Vec::new();
+        let mut fonts = Vec::new();
+        for family in parse_family_list(&font.family) {
+            if let Some((name, f)) = self.select_family(&family, style) {
+                families.push(name);
+                fonts.push(f);
+            }
+        }
+        if fonts.is_empty() {
+            let Some((name, f)) = self.select_family(STANDARD_FAMILY, style) else { return 0.0 };
+            families.push(name);
+            fonts.push(f);
+        }
+        let scale = Scale::new(size);
+        let mut layout = Layout::default();
+        for (run_font, run_text) in self.segment(&text, &families, &fonts, style) {
+            layout.shape(run_font, run_text, &scale);
+        }
+        layout.pen as f64 / 65536.0
+    }
+
     /// Splits `text` into runs by the font that renders each character.
     fn segment<'t>(
         &self,
@@ -658,6 +689,29 @@ mod tests {
         ("(", "times", "12pt", "normal", "italic"),
         ("(", "Serif", "15pt", "normal", "italic"),
     ];
+
+    /// Canvas `measureText(text).width` from headless Chrome (OSMD's label measurement).
+    #[test]
+    fn advance_width_matches_chrome_canvas() {
+        if !reference_fonts_installed() {
+            return;
+        }
+        let cases = [
+            ("normal", "normal", "'Times New Roman'", "Untitled Score", 116.083984375),
+            ("normal", "normal", "'Times New Roman'", "Piano", 45.556640625),
+            ("normal", "bold", "'Times New Roman'", "Allegro moderato", 150.146484375),
+            ("italic", "normal", "'Times New Roman'", "cresc.", 46.455078125),
+            ("normal", "normal", "'Times New Roman'", "F\u{fc}-\u{df}e  da", 75.537109375),
+            ("normal", "normal", "'Arial'", "Composer Name 1", 167.841796875),
+            ("italic", "bold", "'Times New Roman'", "dolce espressivo", 131.630859375),
+            ("normal", "normal", "'Times New Roman'", " lead", 38.310546875),
+        ];
+        let m = TextMeasurer::shared();
+        for (style, weight, family, text, width) in cases {
+            let font = CssFont { family: family.into(), size: "20px".into(), weight: weight.into(), style: style.into() };
+            assert_eq!(m.advance_width(text, &font), width, "{text:?} {style} {weight} {family}");
+        }
+    }
 
     fn reference_fonts_installed() -> bool {
         let m = TextMeasurer::shared();

@@ -69,11 +69,17 @@ impl GraphicalLabel {
         let mut text_lines = Vec::new();
         for line in lines {
             let line = js_trim(line);
+            // VexFlowTextMeasurer falls back to the (live) `rules.DefaultFontFamily` for a missing
+            // or "default" family; resolved here because the measurer has no rules.
+            let font_family = match label.font_family.as_deref() {
+                Some(f) if !f.is_empty() && f != "default" => f.to_string(),
+                _ => g.sheet.rules.default_font_family.clone(),
+            };
             let width_to_height_ratio = g.text_measurer.compute_text_width_to_height_ratio(
                 line,
                 label.font,
                 label.font_style,
-                label.font_family.as_deref(),
+                Some(&font_family),
                 None,
             );
             let curr_width = font_height * width_to_height_ratio;
