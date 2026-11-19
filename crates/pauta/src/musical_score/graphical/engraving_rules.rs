@@ -12,9 +12,9 @@ use indexmap::IndexMap;
 use crate::common::data_objects::AccidentalEnum;
 use crate::common::enums::{ColoringModes, FontStyles, TextAlignmentEnum};
 use crate::musical_score::graphical::graphical_music_page::PagePlacementEnum;
+use crate::musical_score::voice_data::Note;
 use crate::musical_score::voice_data::chord_symbol_container::{ChordSymbolEnum, CustomChord, DegreesInfo};
 use crate::musical_score::voice_data::expressions::abstract_expression::PlacementEnum;
-use crate::musical_score::voice_data::Note;
 use crate::open_sheet_music_display::osmd_options::{
     AlignRestOption, AutoBeamOptions, FillEmptyMeasuresWithWholeRests, SkyBottomLineBatchCalculatorBackendType,
 };
@@ -795,8 +795,11 @@ impl EngravingRules {
         rules.grace_line_width = rules.staff_line_width * rules.grace_note_scaling_factor;
         rules.apply_default_color_music("#000000");
         rules.set_preferred_sky_bottom_line_backend_automatically(-1.0);
-        rules.max_instructions_const_value =
-            rules.clef_left_margin + rules.clef_right_margin + rules.key_right_margin + rules.rhythm_right_margin + 11.0;
+        rules.max_instructions_const_value = rules.clef_left_margin
+            + rules.clef_right_margin
+            + rules.key_right_margin
+            + rules.rhythm_right_margin
+            + 11.0;
         rules
     }
 
@@ -1082,11 +1085,20 @@ mod tests {
     #[test]
     fn sky_bottom_line_backend() {
         let mut rules = EngravingRules::new();
-        assert_eq!(rules.preferred_sky_bottom_line_batch_calculator_backend, SkyBottomLineBatchCalculatorBackendType::Plain);
+        assert_eq!(
+            rules.preferred_sky_bottom_line_batch_calculator_backend,
+            SkyBottomLineBatchCalculatorBackendType::Plain
+        );
         rules.set_preferred_sky_bottom_line_backend_automatically(80.0);
-        assert_eq!(rules.preferred_sky_bottom_line_batch_calculator_backend, SkyBottomLineBatchCalculatorBackendType::WebGL);
+        assert_eq!(
+            rules.preferred_sky_bottom_line_batch_calculator_backend,
+            SkyBottomLineBatchCalculatorBackendType::WebGL
+        );
         rules.set_preferred_sky_bottom_line_backend_automatically(79.0);
-        assert_eq!(rules.preferred_sky_bottom_line_batch_calculator_backend, SkyBottomLineBatchCalculatorBackendType::Plain);
+        assert_eq!(
+            rules.preferred_sky_bottom_line_batch_calculator_backend,
+            SkyBottomLineBatchCalculatorBackendType::Plain
+        );
     }
 
     #[test]
@@ -1106,14 +1118,7 @@ mod tests {
     #[test]
     fn graphical_note_map() {
         let mut rules = EngravingRules::new();
-        let mut note = Note::new(
-            VoiceEntryIx::new(0),
-            None,
-            Fraction::default(),
-            None,
-            SourceMeasureIx::new(0),
-            true,
-        );
+        let mut note = Note::new(VoiceEntryIx::new(0), None, Fraction::default(), None, SourceMeasureIx::new(0), true);
         assert_eq!(rules.g_note(&note), None);
         rules.add_graphical_note_to_note_map(&mut note, 42);
         assert_eq!(note.note_to_graphical_note_object_id, Some(0));

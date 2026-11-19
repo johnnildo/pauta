@@ -102,6 +102,9 @@ pub fn js_number_to_string(x: f64) -> String {
     format!("{sign}{body}")
 }
 
+/// `Number.MIN_VALUE`: the smallest positive number, not the most negative one.
+pub const NUMBER_MIN_VALUE: f64 = 5e-324;
+
 /// `Math.max` for two numbers: NaN wins, and +0 beats -0.
 pub fn js_max(a: f64, b: f64) -> f64 {
     if a.is_nan() || b.is_nan() {

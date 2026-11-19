@@ -25,6 +25,8 @@ macro_rules! ix_types {
     };
 }
 
+pub(crate) use ix_types;
+
 ix_types!(
     NoteIx,
     VoiceEntryIx,
