@@ -2,3 +2,4 @@
 //! See PORT-PLAN.md at the workspace root.
 
 pub mod common;
+pub mod musical_score;
