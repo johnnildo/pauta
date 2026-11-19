@@ -4,13 +4,18 @@
 //   node tools/golden/dump.mjs [--width 1200] [--out tests/golden] score.musicxml...
 //   node tools/golden/dump.mjs --walk-only --out tests/golden/samples score.(xml|musicxml|mxl)...
 //   node tools/golden/dump.mjs --layout --out tests/golden/layout score.(xml|musicxml|mxl)...
+//   node tools/golden/dump.mjs --calls --out tests/golden/calls score.(xml|musicxml|mxl)...
 //
 // --walk-only writes only the cursor walk, to <out>/<file name>.json (extension kept).
 // --layout adds intermediate layout data for phase B of the layout port: per page the page
 // labels, per system the system lines and instrument/measure-number labels, per staff line
 // the sky and bottom lines and the expression labels, per measure the instruction and staff
 // entry widths, per note the drawn accidental. Output goes to <out>/<file name>.json too.
-// Both load .mxl files as binary. Without them the output is unchanged.
+// --calls writes only OSMD's drawing-call streams instead, one per page (recorder.mjs, the
+// format of M2's tools/golden/vexflow.mjs goldens): `calls[page]` and `measures[page]`, to
+// <out>/<file name>.json, compact. The skyline sampling draws on canvas backends; those
+// calls are not recorded.
+// All three load .mxl files as binary. Without them the output is unchanged.
 //
 // Writes <out>/<score>.json with the cursor walk and the graphical bounding boxes, both in
 // OSMD units (1 unit = 10 px at zoom 1). Needs google-chrome-stable and OSMD's bundle
@@ -20,22 +25,25 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
+import { recorderSource } from "./recorder.mjs";
 
 const args = process.argv.slice(2);
 let width = 1200;
 let outDir = "tests/golden";
 let walkOnly = false;
 let layout = false;
+let calls = false;
 const scores = [];
 for (let i = 0; i < args.length; i++) {
   if (args[i] === "--width") width = Number(args[++i]);
   else if (args[i] === "--out") outDir = args[++i];
   else if (args[i] === "--walk-only") walkOnly = true;
   else if (args[i] === "--layout") layout = true;
+  else if (args[i] === "--calls") calls = true;
   else scores.push(args[i]);
 }
 if (scores.length === 0) {
-  console.error("usage: dump.mjs [--width px] [--out dir] [--walk-only | --layout] score.musicxml...");
+  console.error("usage: dump.mjs [--width px] [--out dir] [--walk-only | --layout | --calls] score.musicxml...");
   process.exit(2);
 }
 
@@ -43,7 +51,7 @@ const bundle = resolve(process.env.OSMD_BUNDLE ?? join(homedir(),
   "repos/Typescript/Desktop/piano-practice/node_modules/opensheetmusicdisplay/build/opensheetmusicdisplay.min.js"));
 
 // Runs inside the page. Kept free of closures over this file so it can be stringified.
-async function pageMain(xml, width, walkOnly, mxlBase64, layout) {
+async function pageMain(xml, width, walkOnly, mxlBase64, layout, calls) {
   const r4 = (v) => Math.round(v * 1e4) / 1e4;
   const frac = (f) => (f ? { s: f.toString(), real: r4(f.RealValue) } : null);
   const box = (o) => {
@@ -70,7 +78,23 @@ async function pageMain(xml, width, walkOnly, mxlBase64, layout) {
   } else {
     await osmd.load(xml);
   }
+  const pageCalls = [];
+  const pageMeasures = [];
+  if (calls) {
+    // every page's SVG backend draws through a recording proxy of its context
+    const proto = opensheetmusicdisplay.SvgVexFlowBackend.prototype;
+    const initialize = proto.initialize;
+    proto.initialize = function (...a) {
+      initialize.apply(this, a);
+      const c = [];
+      const m = [];
+      pageCalls.push(c);
+      pageMeasures.push(m);
+      this.ctx = recorder(this.ctx, c, m);
+    };
+  }
   osmd.render();
+  if (calls) return { osmdVersion: osmd.Version, width, calls: pageCalls, measures: pageMeasures };
 
   const cursor = osmd.cursor;
   cursor.reset();
@@ -149,7 +173,7 @@ async function pageMain(xml, width, walkOnly, mxlBase64, layout) {
 }
 
 function dumpOne(scorePath) {
-  const isMxl = (walkOnly || layout) && scorePath.endsWith(".mxl");
+  const isMxl = (walkOnly || layout || calls) && scorePath.endsWith(".mxl");
   const xml = isMxl ? "" : readFileSync(scorePath, "utf8");
   const mxlBase64 = isMxl ? readFileSync(scorePath).toString("base64") : "";
   const dir = mkdtempSync(join(tmpdir(), "pauta-golden-"));
@@ -160,8 +184,8 @@ function dumpOne(scorePath) {
 <script src="file://${bundle}"></script></head>
 <body><div id="score"></div><pre id="golden"></pre><pre id="error"></pre>
 <script>
-${pageMain.toString()}
-pageMain(${lit(xml)}, ${width}, ${walkOnly}, ${lit(mxlBase64)}, ${layout})
+${calls ? recorderSource() : ""}${pageMain.toString()}
+pageMain(${lit(xml)}, ${width}, ${walkOnly}, ${lit(mxlBase64)}, ${layout}, ${calls})
   .then((r) => {
     const bytes = new TextEncoder().encode(JSON.stringify(r));
     let bin = ""; for (const b of bytes) bin += String.fromCharCode(b);
@@ -195,10 +219,15 @@ let failed = 0;
 for (const score of scores) {
   try {
     const result = dumpOne(score);
-    const out = walkOnly || layout
+    const out = walkOnly || layout || calls
       ? join(outDir, basename(score) + ".json")
       : join(outDir, basename(score).replace(/\.(musicxml|xml)$/, "") + ".json");
-    writeFileSync(out, JSON.stringify(result, null, 1) + "\n");
+    writeFileSync(out, (calls ? JSON.stringify(result) : JSON.stringify(result, null, 1)) + "\n");
+    if (calls) {
+      const n = result.calls.reduce((n, c) => n + c.length, 0);
+      console.log(`${out}: ${result.calls.length} page(s), ${n} calls`);
+      continue;
+    }
     const notes = result.walk.reduce((n, s) => n + s.notes.length, 0);
     const pages = walkOnly ? "" : `, ${result.pages.length} page(s)`;
     console.log(`${out}: ${result.walk.length} cursor steps, ${notes} notes${pages}`);

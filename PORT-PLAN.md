@@ -102,6 +102,27 @@ fails the test unless its file name is listed here in backticks.
 
 None: all 259 samples run through (19-Nov-2026).
 
+## Known layout mismatches
+
+`tests/layout_parity.rs` compares the port's layout with OSMD's: boxes (pages, systems, staff
+lines, measures, staff entries, notes; 1e-3 units) and per-page drawing-call streams (strings
+and order exact, numbers within 1e-2 px). Fixtures: `tests/golden/<fixture>.json` and
+`tests/golden/calls/<fixture>.musicxml.json`. Samples (gitignored, ~2 min each set with 8
+parallel Chromes):
+
+    ls ~/repos/reference/osmd-1.9.7/test/data/*.{xml,musicxml,mxl} | xargs -n 6 -P 8 \
+      node tools/golden/dump.mjs --layout --out tests/golden/samples-full
+    ls ~/repos/reference/osmd-1.9.7/test/data/*.{xml,musicxml,mxl} | xargs -n 6 -P 8 \
+      node tools/golden/dump.mjs --calls --out tests/golden/samples-calls
+
+`cargo test -p pauta --release --test layout_parity -- --ignored` runs them (the tests are
+`#[ignore]` until the VexFlow layer is ported) and prints per score the first difference. A
+sample that differs fails unless its file name is listed here in backticks, with the first
+difference and its cause. Page pairs for the eye: `tools/golden/compare-pages.sh` (OSMD in
+Chrome next to the raster backend, in `~/tmp/pauta-m3-compare/`).
+
+None listed yet.
+
 ## Graphical layer (M3)
 
 Phase A (19-Nov-2026, branch `m3-layout`) ported `src/MusicalScore/Graphical/` without
