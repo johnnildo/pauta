@@ -119,3 +119,16 @@ Chrome and writes `tests/golden/vexflow/<case>.json` (committed). Text calibrati
 - 18-Nov-2026: pauta-engrave foundation: tables, music, element, glyph, bounding boxes, the `Vf`
   arena with stubs for the whole scope, the stave side (stave, barline, clef, key and time
   signature), RecordingContext and the golden runner (48 cases, all matching).
+- 18-Nov-2026: pauta-engrave notes and formatting: tickable, note, stemmablenote, stavenote,
+  notehead, stem, modifier, modifiercontext, tickcontext, voice, formatter, dot, accidental,
+  ghostnote, gracenote (the note). 64 golden cases (`tools/golden/cases/notes.mjs`), all matching.
+
+## Known engrave mismatches
+
+None in the note and formatting core. Divergences that no golden shows:
+
+- Reading a note position through `&Vf` formats an unformatted stave on a copy (JS formats the
+  stave itself on the first `getNoteStartX`). The mutating entry points that reach
+  `getAbsoluteX` first in JS (`Note::draw`, `Voice::draw`, `Voice::get_bounding_box`) format the
+  real stave beforehand, so ids match in every VexFlow/OSMD flow; only a caller that reads a
+  position of a note on a never-formatted stave and then adds stave modifiers would differ.

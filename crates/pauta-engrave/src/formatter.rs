@@ -632,3 +632,41 @@ impl Formatter {
         self.format(vf, voices, justify_width, options)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::note::NoteStruct;
+
+    /// formatter_tests.js "TickContext Building", with StaveNotes for the mock tickables.
+    #[test]
+    fn builds_tick_contexts_across_voices() {
+        let mut vf = Vf::new();
+        let voice = |vf: &mut Vf, durations: &[&str]| {
+            let v = vf.add_voice(Voice::new(tables::TIME4_4));
+            let notes: Vec<NoteId> =
+                durations.iter().map(|d| vf.add_note(StaveNote::new(NoteStruct::new(&["c/4"], d)).unwrap())).collect();
+            Voice::add_tickables(vf, v, &notes).unwrap();
+            (v, notes)
+        };
+        let (v1, n1) = voice(&mut vf, &["4", "2", "4"]);
+        let (v2, n2) = voice(&mut vf, &["2", "4", "4"]);
+
+        let mut formatter = Formatter::new();
+        assert_eq!(formatter.create_tick_contexts(&mut vf, &[v1, v2]).unwrap().list.len(), 4);
+        let w = formatter.pre_calculate_min_total_width(&mut vf, Some(&[v1, v2])).unwrap();
+        assert!(w > 0.0);
+        assert_eq!(formatter.get_min_total_width().unwrap(), w);
+
+        formatter.pre_format(&mut vf, 0.0, None, None);
+        let x = |vf: &Vf, n: NoteId| vf[n].get_x(vf);
+        assert_eq!(x(&vf, n1[0]), x(&vf, n2[0]));
+        assert_eq!(x(&vf, n1[2]), x(&vf, n2[2]));
+        assert!(x(&vf, n1[1]) < x(&vf, n2[1]));
+    }
+
+    #[test]
+    fn min_total_width_needs_a_format() {
+        assert_eq!(Formatter::new().get_min_total_width().unwrap_err().code, "NoMinTotalWidth");
+    }
+}

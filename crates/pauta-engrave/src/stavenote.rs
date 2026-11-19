@@ -1150,3 +1150,74 @@ pub(crate) fn merge_style(a: &mut ElementStyle, b: &ElementStyle) {
         a.line_width = b.line_width;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stave::{Stave, StaveOptions};
+
+    fn note(keys: &[&str], duration: &str) -> Note {
+        StaveNote::new(NoteStruct::new(keys, duration)).unwrap()
+    }
+
+    /// stavenote_tests.js "Tick".
+    #[test]
+    fn ticks_and_note_types() {
+        let beat = tables::RESOLUTION / 4.0;
+        for (d, beats, t) in [
+            ("1/2", 8.0, "n"),
+            ("w", 4.0, "n"),
+            ("hd", 3.0, "n"),
+            ("hddd", 3.75, "n"),
+            ("hddr", 3.5, "r"),
+            ("qdddh", 1.875, "h"),
+            ("8ddm", 0.875, "m"),
+        ] {
+            let n = note(&["c/4", "e/4", "g/4"], d);
+            assert_eq!(n.get_ticks().value(), beat * beats, "{d}");
+            assert_eq!(n.get_note_type(), t, "{d}");
+        }
+        assert_eq!(StaveNote::new(NoteStruct::new(&["c/4"], "8.7dddm")).unwrap_err().code, "BadArguments");
+        assert_eq!(StaveNote::new(NoteStruct::new(&["c/4"], "2Z")).unwrap_err().code, "BadArguments");
+    }
+
+    /// stavenote_tests.js "Stem", "Automatic Stem Direction" and the displacement test.
+    #[test]
+    fn stem_directions_and_displacement() {
+        assert_eq!(note(&["c/4", "e/4", "g/4"], "w").get_stem_direction(), Stem::UP);
+        for (keys, dir) in [
+            (&["c/5", "e/5", "g/5"][..], Stem::DOWN),
+            (&["e/4", "g/4", "c/5"][..], Stem::UP),
+            (&["c/5"][..], Stem::DOWN),
+            (&["a/4", "e/5", "g/5"][..], Stem::DOWN),
+            (&["b/4"][..], Stem::DOWN),
+        ] {
+            let mut s = NoteStruct::new(keys, "8");
+            s.auto_stem = true;
+            assert_eq!(StaveNote::new(s).unwrap().get_stem_direction(), dir, "{keys:?}");
+        }
+
+        let mut vf = Vf::new();
+        let mut s = NoteStruct::new(&["c/5", "d/5", "g/5"], "4");
+        s.stem_direction = Some(Stem::UP);
+        let id = vf.add_note(StaveNote::new(s).unwrap());
+        let displaced = |vf: &Vf| sn(&vf[id]).note_heads.iter().map(|h| NoteHead::head(h).displaced).collect::<Vec<_>>();
+        assert_eq!(displaced(&vf), [false, true, false]);
+        Note::set_stem_direction(&mut vf, id, Some(Stem::DOWN)).unwrap();
+        assert_eq!(displaced(&vf), [true, false, false]);
+    }
+
+    /// stavenote_tests.js "StaveLine" and "Width".
+    #[test]
+    fn stave_lines_and_unformatted_width() {
+        let mut vf = Vf::new();
+        let stave = vf.add_stave(Stave::new(10.0, 10.0, 300.0, StaveOptions::default()));
+        let id = vf.add_note(note(&["c/4", "e/4", "a/4"], "w"));
+        Note::set_stave(&mut vf, id, stave);
+        let lines: Vec<f64> = StaveNote::get_key_props(&vf[id]).iter().map(|p| p.line).collect();
+        assert_eq!(lines, [0.0, 1.0, 2.5]);
+        assert_eq!(vf[id].get_ys().unwrap(), [100.0, 90.0, 75.0]);
+        let r = std::panic::catch_unwind(|| vf[id].get_width(&vf));
+        assert!(r.is_err(), "an unformatted note has no width");
+    }
+}
