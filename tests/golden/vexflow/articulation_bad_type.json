@@ -1,0 +1,1 @@
+{"name":"articulation_bad_type","source":"articulation.js: unknown type throws","ops":[["new","a","Articulation","a?"]],"calls":[],"measures":[],"probes":[],"error":"Articulation not found: a?"}
