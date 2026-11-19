@@ -12,11 +12,13 @@ pub mod rehearsal_expression;
 pub mod unknown_expression;
 
 pub use abstract_expression::{AbstractExpression, PlacementEnum};
+pub use abstract_tempo_expression::AbstractTempoExpression;
 pub use continuous_expressions::*;
-pub use instantaneous_dynamic_expression::InstantaneousDynamicExpression;
-pub use instantaneous_tempo_expression::InstantaneousTempoExpression;
-pub use mood_expression::MoodExpression;
-pub use multi_expression::MultiExpression;
-pub use multi_tempo_expression::MultiTempoExpression;
+pub use dynamic_expression_symbol_enum::DynamicExpressionSymbolEnum;
+pub use instantaneous_dynamic_expression::{DynamicEnum, InstantaneousDynamicExpression};
+pub use instantaneous_tempo_expression::{ChangeSubType, InstTempo, InstantaneousTempoExpression, TempoType};
+pub use mood_expression::{MoodEnum, MoodExpression};
+pub use multi_expression::{ExpressionRef, MultiExpression, MultiExpressionEntry};
+pub use multi_tempo_expression::{AbstractTempoExpressionRef, MultiTempoExpression, TempoExpressionEntry};
 pub use rehearsal_expression::RehearsalExpression;
 pub use unknown_expression::UnknownExpression;

@@ -390,6 +390,20 @@ impl MusicSheet {
         self.title_string().cmp(&other.title_string())
     }
 
+    /// The first sorted tempo expression's BPM (instantaneous, else the continuous start
+    /// tempo), or the user start tempo.
+    pub fn get_expressions_start_tempo_in_bpm(&self) -> f64 {
+        if let Some(&first) = self.timestamp_sorted_tempo_expressions_list.first() {
+            let me = self.multi_tempo_expression(first);
+            if let Some(it) = me.instantaneous_tempo {
+                return self.instantaneous_tempo_expression(it).tempo_in_bpm();
+            } else if let Some(ct) = me.continuous_tempo {
+                return self.continuous_tempo_expression(ct).start_tempo();
+            }
+        }
+        self.user_start_tempo_in_bpm
+    }
+
     pub fn errors(&self) -> &std::collections::BTreeMap<usize, Vec<String>> {
         &self.music_sheet_errors.measure_errors
     }

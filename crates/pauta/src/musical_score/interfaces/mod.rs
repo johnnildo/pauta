@@ -1,2 +1,6 @@
 //! `src/MusicalScore/Interfaces`
+pub mod i_after_sheet_reading_module;
 pub mod i_transpose_calculator;
+
+pub use i_after_sheet_reading_module::IAfterSheetReadingModule;
+pub use i_transpose_calculator::ITransposeCalculator;
