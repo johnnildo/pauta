@@ -54,6 +54,21 @@ impl Position {
     }
 }
 
+/// The `font` object of the text-drawing modifiers (`{ family, size, weight }`); `weight` is
+/// `None` for `undefined`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModifierFont {
+    pub family: String,
+    pub size: f64,
+    pub weight: Option<String>,
+}
+
+impl ModifierFont {
+    pub fn new(family: &str, size: f64, weight: Option<&str>) -> ModifierFont {
+        ModifierFont { family: family.to_string(), size, weight: weight.map(str::to_string) }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Modifier {
     pub element: Element,

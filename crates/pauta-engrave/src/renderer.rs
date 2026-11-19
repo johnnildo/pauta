@@ -1,10 +1,26 @@
 //! Port of `src/renderer.js` (VexFlow 1.2.93 + OSMD VexFlowPatch): only
-//! `Renderer.drawDashedLine`. The rest builds DOM backends, which `RenderContext` replaces.
+//! `Renderer.drawDashedLine` and `Renderer.LineEndType`. The rest builds DOM backends, which `RenderContext` replaces.
 
 use crate::boundingbox::{js_max, js_min};
 use crate::render_context::RenderContext;
 
 pub struct Renderer;
+
+/// `Renderer.LineEndType`: the leg at the end of a line (StringNumber extensions).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+pub enum LineEndType {
+    None = 1,
+    Up = 2,
+    Down = 3,
+}
+
+impl LineEndType {
+    /// `setLineEndType` ignores values outside NONE..DOWN.
+    pub fn from_value(v: f64) -> Option<LineEndType> {
+        [LineEndType::None, LineEndType::Up, LineEndType::Down].into_iter().find(|&t| f64::from(t as i32) == v)
+    }
+}
 
 impl Renderer {
     /// `dash_pattern` `[3, 3]` draws 3 px dashes with 3 px gaps; `[3, 0]` a solid line.

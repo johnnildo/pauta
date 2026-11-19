@@ -794,9 +794,19 @@ impl StaveNote {
         vf[id].pre_formatted = false;
     }
 
-    /// `addAccidental(index, accidental)` (and `addArticulation`, `addAnnotation`): `addModifier`.
+    /// `addAccidental(index, accidental)`: `addModifier`.
     pub fn add_accidental(vf: &mut Vf, id: NoteId, index: usize, accidental: ModifierId) {
         Note::add_modifier(vf, id, accidental, index);
+    }
+
+    /// `addArticulation(index, articulation)`: `addModifier`.
+    pub fn add_articulation(vf: &mut Vf, id: NoteId, index: usize, articulation: ModifierId) {
+        Note::add_modifier(vf, id, articulation, index);
+    }
+
+    /// `addAnnotation(index, annotation)`: `addModifier`.
+    pub fn add_annotation(vf: &mut Vf, id: NoteId, index: usize, annotation: ModifierId) {
+        Note::add_modifier(vf, id, annotation, index);
     }
 
     /// `addDot(index)`: a new Dot with the glyph's `dot_shiftY`.
