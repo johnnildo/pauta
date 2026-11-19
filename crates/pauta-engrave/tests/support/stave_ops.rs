@@ -49,7 +49,11 @@ fn string_list(v: &Val) -> Result<Option<Vec<String>>, OpError> {
 }
 
 fn stave_options(v: &Val) -> Result<StaveOptions, OpError> {
-    let mut o = StaveOptions::default();
+    merge_stave_options(StaveOptions::default(), v)
+}
+
+/// `Vex.Merge(base, v)` for stave options.
+pub(super) fn merge_stave_options(mut o: StaveOptions, v: &Val) -> Result<StaveOptions, OpError> {
     let Val::Obj(kv) = v else {
         return if matches!(v, Val::Undefined | Val::Null) { Ok(o) } else { unsupported("stave options") };
     };
@@ -122,7 +126,7 @@ pub fn construct(_env: &mut Env, cls: &str, args: &[Val]) -> Option<OpResult> {
 }
 
 /// Runs `f` on the modifier with its stave (taken out of the stave's list, as `Stave` does).
-fn with_mod<R>(env: &mut Env, v: &Val, f: impl FnOnce(&mut StaveModifier, Option<&Stave>) -> R) -> Result<R, OpError> {
+pub(super) fn with_mod<R>(env: &mut Env, v: &Val, f: impl FnOnce(&mut StaveModifier, Option<&Stave>) -> R) -> Result<R, OpError> {
     match v {
         Val::StaveMod(s, i) => {
             let stave = &mut env.vf[*s];

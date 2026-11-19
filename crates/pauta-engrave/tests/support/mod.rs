@@ -11,6 +11,7 @@
 mod ctx_ops;
 mod flow_ops;
 mod stave_ops;
+mod staves_ops;
 
 use std::any::Any;
 use std::cell::RefCell;
@@ -21,7 +22,7 @@ use pauta_engrave::element::Element;
 use pauta_engrave::glyph::Glyph;
 use pauta_engrave::recording_context::{Arg, Call, RecordingContext};
 use pauta_engrave::stavemodifier::{StaveModifier, StaveModifierKind};
-use pauta_engrave::vex::RuntimeError;
+use pauta_engrave::vex::{RuntimeError, js_number_to_string};
 use pauta_engrave::vf::{BeamId, ModifierId, NoteId, StaveId, TupletId, Vf, VoiceId};
 use serde_json::Value;
 
@@ -86,11 +87,11 @@ pub type Getter = fn(&mut Env, &Val, &str) -> Option<OpResult>;
 pub type Setter = fn(&mut Env, &Val, &str, &Val) -> Option<Result<(), OpError>>;
 pub type Constant = fn(&str) -> Option<Val>;
 
-pub const CONSTRUCTORS: &[Construct] = &[stave_ops::construct, flow_ops::construct];
-pub const CALLS: &[Method] = &[ctx_ops::call, stave_ops::call, flow_ops::call];
-pub const GETTERS: &[Getter] = &[stave_ops::get, flow_ops::get];
-pub const SETTERS: &[Setter] = &[stave_ops::set];
-pub const CONSTANTS: &[Constant] = &[stave_ops::constant];
+pub const CONSTRUCTORS: &[Construct] = &[stave_ops::construct, flow_ops::construct, staves_ops::construct];
+pub const CALLS: &[Method] = &[ctx_ops::call, staves_ops::call, stave_ops::call, flow_ops::call];
+pub const GETTERS: &[Getter] = &[staves_ops::get, stave_ops::get, flow_ops::get];
+pub const SETTERS: &[Setter] = &[staves_ops::set, stave_ops::set];
+pub const CONSTANTS: &[Constant] = &[stave_ops::constant, staves_ops::constant];
 
 impl Val {
     pub fn num(&self) -> Result<f64, OpError> {
@@ -422,9 +423,15 @@ pub fn same(a: &Arg, b: &Arg) -> bool {
 }
 
 /// Trailing `null` arguments trimmed; `closeGroup` arguments dropped (timesignature.js passes
-/// a stray one the context ignores).
+/// a stray one the context ignores); a number given to `fillText` as its string (SVG prints it,
+/// and OSMD passes volta numbers).
 pub fn normalize(name: &str, args: &[Arg]) -> (String, Vec<Arg>) {
     let mut args = if name == "closeGroup" { Vec::new() } else { args.to_vec() };
+    if name == "fillText"
+        && let Some(Arg::Num(n)) = args.first()
+    {
+        args[0] = Arg::Str(js_number_to_string(*n));
+    }
     while args.last() == Some(&Arg::Null) {
         args.pop();
     }
