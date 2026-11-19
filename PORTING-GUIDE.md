@@ -277,6 +277,10 @@ The note core (`note.rs`, `tickable.rs`, `stemmablenote.rs`, `stavenote.rs`, `no
   `FormatOptions::stave` is JS `options.stave` (set it to post-format, as `FormatAndDraw` does);
   `formatToStave` does not set it. OSMD's `mvoice.ticksUsed = mvoice.totalTicks` is
   `vf[v].ticks_used = vf[v].total_ticks` (no later mutation depends on the aliasing).
+- **OSMD's instance overrides**: `getWidth = () => 0` on accent articulations is
+  `vf[m].set_width(0.0)` (an Articulation never sets its width again); `breathMarkDistance`,
+  Tremolo `extra_stroke_scale` / `y_spacing_scale` and StringNumber `radius` are public payload
+  fields.
 - **Fields OSMD pokes** are public: `StaveNote::{stagger_same_whole_notes, padding_right,
   ledger_line_style, flag_style, note_heads}`, `NoteHead::{note_type, glyph_code}`,
   `Note::{x_shift, render_options, render_flag, flag, beam}`. Styles: `Note::set_style` (StaveNote
@@ -284,7 +288,8 @@ The note core (`note.rs`, `tickable.rs`, `stemmablenote.rs`, `stavenote.rs`, `no
   set_ledger_line_style}`.
 - **Not ported yet** (stubs with the signatures the core calls): `Beam::{post_format,
   apply_and_get_beams, draw, ...}`, `Tuplet::{get_note_count, get_notes_occupied}`,
-  `GraceNoteGroup::get_grace_notes`, the `format`/`draw` of the other modifier kinds, TabNote and
+  `GraceNoteGroup::get_grace_notes`, the `format`/`draw` of GraceNoteGroup, NoteSubGroup, Bend
+  and Vibrato, TabNote and
   ClefNote arms of the Note dispatch (`todo!()`), `Formatter::format_and_draw_tab`.
 
 ### Golden cases

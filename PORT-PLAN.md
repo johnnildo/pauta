@@ -126,6 +126,10 @@ Chrome and writes `tests/golden/vexflow/<case>.json` (committed). Text calibrati
 - 18-Nov-2026: pauta-engrave notes and formatting: tickable, note, stemmablenote, stavenote,
   notehead, stem, modifier, modifiercontext, tickcontext, voice, formatter, dot, accidental,
   ghostnote, gracenote (the note). 64 golden cases (`tools/golden/cases/notes.mjs`), all matching.
+- 18-Nov-2026: pauta-engrave note modifiers: articulation (with the patch's breath marks and
+  x/y shift), ornament, annotation, tremolo, stringnumber, frethandfinger, strokes. 46 golden cases
+  (`tools/golden/cases/modifiers.mjs`), 45 matching; `strokes_arpeggio_directionless_grace` waits
+  for GraceNoteGroup. Beamed variants and the tab-note tests of these files are not cases yet.
 
 ## Known engrave mismatches
 
@@ -137,3 +141,6 @@ case mismatches. Divergences that no golden shows:
   `getAbsoluteX` first in JS (`Note::draw`, `Voice::draw`, `Voice::get_bounding_box`) format the
   real stave beforehand, so ids match in every VexFlow/OSMD flow; only a caller that reads a
   position of a note on a never-formatted stave and then adds stave modifiers would differ.
+- `Tremolo` ignores `setPosition`: its constructor sets `Modifier.Position.CENTER`, which is
+  `undefined` in 1.2.93, so `getModifierStartXY` adds no x offset; the port computes that start
+  point directly (`tremolo.rs`). Nothing calls `setPosition` on a Tremolo.
