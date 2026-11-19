@@ -551,6 +551,118 @@ add("timesig_modifier_api", "TimeSignature / Barline / Clef as stave modifiers",
   ...probeGeometry("s"),
 ]);
 
+// ---------------------------------------------------------------------------- stave_tests.js, other modifiers
+// Staves with repetitions, voltas, sections, tempos and texts (stave-only parts of the
+// tests); they need staverepetition/stavevolta/stavesection/stavetempo/stavetext.
+{
+  const ops = [];
+  const mm = (s, x, w, setup) => {
+    ops.push(["new", s, "Stave", x, 50, w], ...setup, ...draw(s));
+  };
+  mm("mm1", 10, 125, [
+    ["call", "mm1", "setBegBarType", BAR("REPEAT_BEGIN")],
+    ["call", "mm1", "setRepetitionTypeLeft", K("Repetition.type.SEGNO_LEFT"), -18],
+    ["call", "mm1", "addClef", "treble"],
+    ["call", "mm1", "addKeySignature", "A"],
+    ["call", "mm1", "setMeasure", 1],
+    ["call", "mm1", "setSection", "A", 0],
+  ]);
+  mm("mm2", 135, 60, [
+    ["call", "mm2", "setRepetitionTypeRight", K("Repetition.type.CODA_RIGHT"), 0],
+    ["call", "mm2", "setMeasure", 2],
+  ]);
+  mm("mm3", 195, 60, [["call", "mm3", "setVoltaType", K("Volta.type.BEGIN"), "1.", -5], ["call", "mm3", "setMeasure", 3]]);
+  mm("mm4", 255, 60, [["call", "mm4", "setVoltaType", K("Volta.type.MID"), "", -5], ["call", "mm4", "setMeasure", 4]]);
+  mm("mm5", 315, 60, [
+    ["call", "mm5", "setEndBarType", BAR("REPEAT_END")],
+    ["call", "mm5", "setVoltaType", K("Volta.type.END"), "", -5],
+    ["call", "mm5", "setMeasure", 5],
+  ]);
+  mm("mm6", 375, 60, [
+    ["call", "mm6", "setVoltaType", K("Volta.type.BEGIN_END"), "2.", -5],
+    ["call", "mm6", "setEndBarType", BAR("DOUBLE")],
+    ["call", "mm6", "setMeasure", 6],
+  ]);
+  mm("mm7", 435, 60, [["call", "mm7", "setMeasure", 7], ["call", "mm7", "setSection", "B", 0]]);
+  mm("mm8", 495, 60, [
+    ["call", "mm8", "setEndBarType", BAR("DOUBLE")],
+    ["call", "mm8", "setRepetitionTypeRight", K("Repetition.type.DS_AL_CODA"), 25],
+    ["call", "mm8", "setMeasure", 8],
+  ]);
+  mm("mm9", 575, 125, [
+    ["call", "mm9", "setEndBarType", BAR("END")],
+    ["call", "mm9", "setRepetitionTypeLeft", K("Repetition.type.CODA_LEFT"), 25],
+    ["call", "mm9", "addClef", "treble"],
+    ["call", "mm9", "addKeySignature", "A"],
+    ["call", "mm9", "setMeasure", 9],
+  ]);
+  add("stave_volta", "stave_tests.js drawVoltaTest (staves only)", ops, { width: 725, height: 200 });
+}
+
+{
+  const ops = [];
+  let x = 0;
+  let y = 50;
+  let n = 0;
+  const bar = (width, tempo, tempoY) => {
+    const s = `t${n++}`;
+    ops.push(["new", s, "Stave", 10 + x, y, width]);
+    if (x === 0) ops.push(["call", s, "addClef", "treble"]);
+    ops.push(["call", s, "setTempo", tempo, tempoY], ...draw(s));
+    x += width;
+  };
+  bar(120, { duration: "q", dots: 1, bpm: 80 }, 0);
+  bar(100, { duration: "8", dots: 2, bpm: 90 }, 0);
+  bar(100, { duration: "16", dots: 1, bpm: 96 }, 0);
+  bar(100, { duration: "32", bpm: 70 }, 0);
+  bar(250, { name: "Andante", note: "8", bpm: 120 }, -20);
+  x = 0;
+  y += 150;
+  bar(120, { duration: "w", bpm: 80 }, 0);
+  bar(100, { duration: "h", bpm: 90 }, 0);
+  bar(100, { duration: "q", bpm: 96 }, 0);
+  bar(100, { duration: "8", bpm: 70 }, 0);
+  bar(250, { name: "Andante grazioso" }, 0);
+  add("stave_tempo", "stave_tests.js drawTempo (staves only)", ops, { width: 725, height: 350 });
+}
+
+add("stave_text", "stave_tests.js drawStaveText", [
+  ["new", "s", "Stave", 300, 10, 300],
+  ["call", "s", "setText", "Violin", K("Modifier.Position.LEFT")],
+  ["call", "s", "setText", "Right Text", K("Modifier.Position.RIGHT")],
+  ["call", "s", "setText", "Above Text", K("Modifier.Position.ABOVE")],
+  ["call", "s", "setText", "Below Text", K("Modifier.Position.BELOW")],
+  ...draw("s"),
+], { width: 900, height: 140 });
+
+add("stave_text_multiline", "stave_tests.js drawStaveTextMultiLine", [
+  ["new", "s", "Stave", 300, 40, 300],
+  ["call", "s", "setText", "Violin", K("Modifier.Position.LEFT"), { shift_y: -10 }],
+  ["call", "s", "setText", "2nd line", K("Modifier.Position.LEFT"), { shift_y: 10 }],
+  ["call", "s", "setText", "Right Text", K("Modifier.Position.RIGHT"), { shift_y: -10 }],
+  ["call", "s", "setText", "2nd line", K("Modifier.Position.RIGHT"), { shift_y: 10 }],
+  ["call", "s", "setText", "Above Text", K("Modifier.Position.ABOVE"), { shift_y: -10 }],
+  ["call", "s", "setText", "2nd line", K("Modifier.Position.ABOVE"), { shift_y: 10 }],
+  ["call", "s", "setText", "Left Below Text", K("Modifier.Position.BELOW"),
+    { shift_y: -10, justification: K("TextNote.Justification.LEFT") }],
+  ["call", "s", "setText", "Right Below Text", K("Modifier.Position.BELOW"),
+    { shift_y: 10, justification: K("TextNote.Justification.RIGHT") }],
+  ...draw("s"),
+], { width: 900, height: 200 });
+
+add("stave_sections", "stave_tests.js drawMultipleMeasures (staves with setSection)", [
+  ["new", "bar1", "Stave", 10, 50, 200],
+  ["call", "bar1", "setBegBarType", BAR("REPEAT_BEGIN")],
+  ["call", "bar1", "setEndBarType", BAR("DOUBLE")],
+  ["call", "bar1", "setSection", "A", 0],
+  ["call", "bar1", "addClef", "treble"],
+  ...draw("bar1"),
+  ["new", "bar2", "Stave", 210, 50, 300],
+  ["call", "bar2", "setSection", "B", 0],
+  ["call", "bar2", "setEndBarType", BAR("END")],
+  ...draw("bar2"),
+]);
+
 // ---------------------------------------------------------------------------- OSMD's VexFlowMeasure
 // VexFlowMeasure.resetLayout: new Stave(0, 0, 0, { fill_style, space_above_staff_ln: 0,
 // space_below_staff_ln: 0 }), stave.clef = initial clef, setBegBarType(NONE); then
