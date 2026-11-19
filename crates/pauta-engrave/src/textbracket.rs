@@ -260,3 +260,41 @@ impl TextBracket {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::note::NoteStruct;
+    use crate::recording_context::{Arg, RecordingContext};
+    use crate::stave::{Stave, StaveOptions};
+    use crate::stavenote::StaveNote;
+    use crate::tickcontext::TickContext;
+
+    #[test]
+    fn fixed_stop_ends_at_its_x() {
+        let mut vf = Vf::new();
+        let stave = vf.add_stave(Stave::new(10.0, 40.0, 400.0, StaveOptions::default()));
+        let note = vf.add_note(StaveNote::new(NoteStruct::new(&["c/6"], "4")).unwrap());
+        Note::set_stave(&mut vf, note, stave);
+        let tc = vf.add_tick_context(TickContext::new());
+        TickContext::add_tickable(&mut vf, tc, note);
+        TickContext::pre_format(&mut vf, tc);
+        vf[tc].set_x(20.0);
+
+        let stop = TextBracketStop::Fixed { absolute_x: 300.0, glyph_width: 0.0 };
+        let mut bracket = TextBracket::new(note, stop, "8", "va", TextBracketPosition::Top);
+        bracket.render_options.dashed = false;
+        let mut ctx = RecordingContext::new();
+        bracket.draw(&mut vf, &mut ctx).unwrap();
+        let line_to_x: Vec<f64> = ctx
+            .calls
+            .iter()
+            .filter(|c| c.name == "lineTo")
+            .filter_map(|c| match c.args.first() {
+                Some(Arg::Num(x)) => Some(*x),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(line_to_x, vec![300.0, 300.0]);
+    }
+}
