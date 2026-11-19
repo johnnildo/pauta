@@ -1,5 +1,7 @@
 //! JavaScript built-ins OSMD's behaviour depends on (not an OSMD file): `parseInt`,
-//! `parseFloat`, `String.prototype.trim` and number-to-string for object keys.
+//! `parseFloat`, `String.prototype.trim`, `Math.max`/`min` and number formatting.
+
+use std::cmp::Ordering;
 
 /// JS whitespace, as `trim` and the `parse*` functions skip it.
 fn is_js_whitespace(c: char) -> bool {
@@ -100,6 +102,49 @@ pub fn js_number_to_string(x: f64) -> String {
     format!("{sign}{body}")
 }
 
+/// `Math.max` for two numbers: NaN wins, and +0 beats -0.
+pub fn js_max(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        return f64::NAN;
+    }
+    match a.partial_cmp(&b) {
+        Some(Ordering::Less) => b,
+        Some(Ordering::Equal) if a.is_sign_negative() => b,
+        _ => a,
+    }
+}
+
+/// `Math.min` for two numbers: NaN wins, and -0 beats +0.
+pub fn js_min(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        return f64::NAN;
+    }
+    match a.partial_cmp(&b) {
+        Some(Ordering::Greater) => b,
+        Some(Ordering::Equal) if a.is_sign_positive() => b,
+        _ => a,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ContinuousTempoType {
+    Accelerando = 0,
+    Stretto = 1,
+    Stringendo = 2,
+    Mosso = 3,
+    PiuMosso = 4,
+    Allargando = 5,
+    Calando = 6,
+    MenoMosso = 7,
+    Rallentando = 8,
+    Ritardando = 9,
+    Ritard = 10,
+    Rit = 11,
+    Ritenuto = 12,
+    Rubato = 13,
+    Precipitando = 14,
+}
+
 /// `Number.isInteger(x)`.
 pub fn js_is_integer(x: f64) -> bool {
     x.is_finite() && x.fract() == 0.0
@@ -108,6 +153,14 @@ pub fn js_is_integer(x: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn js_min_max_propagate_nan() {
+        assert!(js_max(0.0, js_min(250.0, f64::NAN)).is_nan());
+        assert_eq!(js_max(0.0, js_min(250.0, 300.0)), 250.0);
+        assert!(js_max(-0.0, 0.0).is_sign_positive());
+        assert!(js_min(0.0, -0.0).is_sign_negative());
+    }
 
     #[test]
     fn parse_int_is_lenient() {

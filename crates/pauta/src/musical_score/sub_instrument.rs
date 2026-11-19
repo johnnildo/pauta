@@ -1,6 +1,7 @@
 //! Port of `src/MusicalScore/SubInstrument.ts` (OSMD 1.9.7). Sub-instruments are owned by
 //! their [`Instrument`](super::instrument::Instrument), so the parent link is not kept.
 
+use crate::common::js::js_trim;
 use crate::musical_score::voice_data::instructions::clef_instruction::MidiInstrument;
 
 /// Name fragments to MIDI instruments, in OSMD's declaration order (the first fragment
@@ -117,9 +118,4 @@ impl SubInstrument {
         }
         "unnamed".to_string()
     }
-}
-
-/// `String.prototype.trim`: JS whitespace includes the BOM and Unicode spaces.
-pub(crate) fn js_trim(s: &str) -> &str {
-    s.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
 }

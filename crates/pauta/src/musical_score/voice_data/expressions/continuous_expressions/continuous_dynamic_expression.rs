@@ -7,9 +7,7 @@ use crate::common::data_objects::Fraction;
 use crate::musical_score::ix::*;
 use crate::musical_score::music_sheet::MusicSheet;
 use crate::musical_score::voice_data::expressions::abstract_expression::{AbstractExpression, PlacementEnum};
-use crate::musical_score::voice_data::expressions::continuous_expressions::continuous_tempo_expression::{
-    js_max, js_min,
-};
+use crate::common::js::{js_max, js_min};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ContinuousDynamicExpression {

@@ -2,8 +2,6 @@
 //!
 //! OSMD keeps a reference to `musicSheet.Rules`; the only setting read
 //! (`FingeringPositionFromXML`) is taken from `sheet.rules` at call time instead.
-//! Left out for now: the soft accent's crescendo/diminuendo `MultiExpression`, which waits
-//! for the expressions port (see `add_soft_accent_expressions`).
 
 use crate::common::data_objects::AccidentalEnum;
 use crate::common::file_io::IXmlElement;
@@ -309,20 +307,34 @@ fn articulation_enum_from_name(name: &str) -> Option<ArticulationEnum> {
     })
 }
 
-/// The soft accent's `MultiExpression` with a crescendo starting and a diminuendo ending at
-/// the voice entry, pushed to `sourceMeasure.StaffLinkedExpressions[staffId]`.
-/// TODO(expressions port): create the expressions once `MultiExpression` and
-/// `ContinuousDynamicExpression` are ported; only OSMD's failure on a missing staff list
-/// is reproduced so far.
+/// The soft accent's `MultiExpression`: a crescendo starting and a diminuendo ending at the
+/// voice entry, pushed to `sourceMeasure.StaffLinkedExpressions[staffId]`. OSMD hands the
+/// voice entry's own `Timestamp` object to the MultiExpression; voice entry timestamps are
+/// never changed afterwards, so a copy behaves the same.
 fn add_soft_accent_expressions(
     sheet: &mut MusicSheet,
     source_measure: SourceMeasureIx,
-    _timestamp: crate::common::data_objects::Fraction,
-    _placement: PlacementEnum,
+    timestamp: crate::common::data_objects::Fraction,
+    placement: PlacementEnum,
     staff_id: i64,
 ) -> Result<(), ()> {
+    use crate::musical_score::voice_data::expressions::MultiExpression;
+    use crate::musical_score::voice_data::expressions::continuous_expressions::continuous_dynamic_expression::{
+        ContDynamicEnum, ContinuousDynamicExpression,
+    };
+    let multi = sheet.push_multi_expression(MultiExpression::new(source_measure, timestamp));
+    let new_dynamic = |sheet: &mut MusicSheet, kind: ContDynamicEnum| {
+        let mut e = ContinuousDynamicExpression::new(Some(kind), placement, staff_id as f64, source_measure, -1.0, "", multi);
+        e.end_multi_expression = Some(multi);
+        sheet.push_continuous_dynamic_expression(e)
+    };
+    let crescendo = new_dynamic(sheet, ContDynamicEnum::Crescendo);
+    sheet.continuous_dynamic_expression_mut(crescendo).is_start_of_soft_accent = true;
+    sheet.multi_expression_mut(multi).starting_continuous_dynamic = Some(crescendo);
+    let diminuendo = new_dynamic(sheet, ContDynamicEnum::Diminuendo);
+    sheet.multi_expression_mut(multi).ending_continuous_dynamic = Some(diminuendo);
     let staff_index = usize::try_from(staff_id).map_err(|_| ())?;
-    sheet.source_measure(source_measure).staff_linked_expressions.get(staff_index).ok_or(())?;
+    sheet.source_measure_mut(source_measure).staff_linked_expressions.get_mut(staff_index).ok_or(())?.push(multi);
     Ok(())
 }
 

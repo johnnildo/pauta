@@ -9,7 +9,7 @@ use crate::common::strings::string_util::StringUtil;
 use crate::musical_score::ix::*;
 use crate::musical_score::music_sheet::MusicSheet;
 use crate::musical_score::score_io::music_symbol_modules::repetition_calculator::js_array_sort;
-use crate::musical_score::sub_instrument::js_trim;
+use crate::common::js::js_trim;
 use crate::musical_score::voice_data::instructions::repetition_instruction::{
     AlignmentType, RepetitionInstruction, RepetitionInstructionComparer, RepetitionInstructionEnum as E,
 };

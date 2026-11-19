@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use crate::common::data_objects::Fraction;
 use crate::common::file_io::IXmlElement;
-use crate::common::js::{js_is_integer, js_parse_float, js_parse_int};
+use crate::common::js::{js_max, js_is_integer, js_parse_float, js_parse_int};
 use crate::musical_score::exceptions::MusicSheetReadingException;
 use crate::musical_score::graphical::system_lines_enum::SystemLinesEnumHelper;
 use crate::musical_score::ix::*;
@@ -1358,9 +1358,4 @@ impl InstrumentReader {
         }
         note_staff
     }
-}
-
-/// `Math.max`: NaN wins.
-fn js_max(a: f64, b: f64) -> f64 {
-    if a.is_nan() || b.is_nan() { f64::NAN } else { a.max(b) }
 }

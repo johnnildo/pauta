@@ -9,7 +9,7 @@ use indexmap::IndexMap;
 use crate::common::data_objects::Fraction;
 use crate::common::enums::TextAlignmentEnum;
 use crate::common::file_io::IXmlElement;
-use crate::common::js::{js_parse_float, js_parse_int, js_trim};
+use crate::common::js::{js_max, js_parse_float, js_parse_int, js_trim};
 use crate::musical_score::exceptions::MusicSheetReadingException;
 use crate::musical_score::graphical::engraving_rules::EngravingRules;
 use crate::musical_score::instrument::Instrument;
@@ -935,8 +935,3 @@ impl MusicSheetReader {
 
 /// JS `Number.MIN_VALUE` (the smallest subnormal).
 const JS_MIN_VALUE: f64 = 5e-324;
-
-/// `Math.max`: NaN wins.
-fn js_max(a: f64, b: f64) -> f64 {
-    if a.is_nan() || b.is_nan() { f64::NAN } else { a.max(b) }
-}

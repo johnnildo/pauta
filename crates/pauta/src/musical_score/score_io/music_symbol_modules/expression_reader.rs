@@ -24,7 +24,7 @@ use crate::common::file_io::IXmlElement;
 use crate::musical_score::exceptions::MusicSheetReadingException;
 use crate::musical_score::ix::*;
 use crate::musical_score::music_sheet::MusicSheet;
-use crate::musical_score::sub_instrument::js_trim;
+use crate::common::js::{js_parse_float, js_parse_int, js_trim};
 use crate::musical_score::voice_data::expressions::{
     AbstractTempoExpressionRef, ContDynamicEnum, ContinuousDynamicExpression, ContinuousTempoExpression, DynamicEnum,
     ExpressionRef, InstantaneousDynamicExpression, InstantaneousTempoExpression, MoodExpression, MultiExpression,
@@ -973,28 +973,6 @@ fn is_empty_brackets(text: &str, open: char, close: char) -> bool {
     text.strip_prefix(open)
         .and_then(|t| t.strip_suffix(close))
         .is_some_and(|inner| js_trim(inner).is_empty())
-}
-
-/// JS `parseInt(s, 10)`: leading whitespace and sign, then the leading decimal digits; NaN
-/// without digits.
-fn js_parse_int(s: &str) -> f64 {
-    let s = s.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
-    let (negative, rest) = match s.as_bytes().first() {
-        Some(b'-') => (true, &s[1..]),
-        Some(b'+') => (false, &s[1..]),
-        _ => (false, s),
-    };
-    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-    if digits == 0 {
-        return f64::NAN;
-    }
-    let value: f64 = rest[..digits].parse().expect("ascii digits");
-    if negative { -value } else { value }
-}
-
-/// JS `parseFloat` for the already matched decimal strings OSMD passes it.
-fn js_parse_float(s: &str) -> f64 {
-    s.parse().unwrap_or(f64::NAN)
 }
 
 fn map_get<V: Copy>(map: &[(f64, V)], key: f64) -> Option<V> {

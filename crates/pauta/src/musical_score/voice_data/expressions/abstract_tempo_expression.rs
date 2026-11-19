@@ -2,7 +2,7 @@
 //! Embedded as `base` in the instantaneous and continuous tempo expressions.
 
 use crate::musical_score::ix::*;
-use crate::musical_score::sub_instrument::js_trim;
+use crate::common::js::js_trim;
 use crate::musical_score::voice_data::expressions::abstract_expression::{AbstractExpression, PlacementEnum};
 
 #[derive(Clone, Debug, PartialEq)]

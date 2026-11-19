@@ -19,9 +19,7 @@ use crate::musical_score::graphical::system_lines_enum::SystemLinesEnum;
 use crate::musical_score::interfaces::IAfterSheetReadingModule;
 use crate::musical_score::ix::*;
 use crate::musical_score::music_sheet::MusicSheet;
-use crate::musical_score::voice_data::expressions::continuous_expressions::continuous_tempo_expression::{
-    js_max, js_min,
-};
+use crate::common::js::{js_max, js_min};
 use crate::musical_score::voice_data::expressions::{
     AbstractTempoExpressionRef, ChangeSubType, ContinuousTempoExpression, InstantaneousTempoExpression,
     MultiTempoExpression, PlacementEnum, TempoType,

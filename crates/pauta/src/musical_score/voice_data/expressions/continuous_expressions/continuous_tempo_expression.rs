@@ -4,8 +4,8 @@
 //! (e.g. meno mosso). Tempos and the time span OSMD leaves undefined until the
 //! `TemposCalculator` sets them are NaN.
 
-use std::cmp::Ordering;
 
+use crate::common::js::{js_max, js_min};
 use crate::common::data_objects::Fraction;
 use crate::musical_score::ix::*;
 use crate::musical_score::music_sheet::MusicSheet;
@@ -151,30 +151,6 @@ impl ContinuousTempoExpression {
     }
 }
 
-/// `Math.max` for two numbers: NaN wins, and +0 beats -0.
-pub(crate) fn js_max(a: f64, b: f64) -> f64 {
-    if a.is_nan() || b.is_nan() {
-        return f64::NAN;
-    }
-    match a.partial_cmp(&b) {
-        Some(Ordering::Less) => b,
-        Some(Ordering::Equal) if a.is_sign_negative() => b,
-        _ => a,
-    }
-}
-
-/// `Math.min` for two numbers: NaN wins, and -0 beats +0.
-pub(crate) fn js_min(a: f64, b: f64) -> f64 {
-    if a.is_nan() || b.is_nan() {
-        return f64::NAN;
-    }
-    match a.partial_cmp(&b) {
-        Some(Ordering::Greater) => b,
-        Some(Ordering::Equal) if a.is_sign_positive() => b,
-        _ => a,
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ContinuousTempoType {
     Accelerando = 0,
@@ -238,13 +214,5 @@ mod tests {
         assert_eq!(cte.get_interpolated_tempo(&sheet, Fraction::of(5.0, 4.0)), 120.0);
         assert_eq!(cte.get_interpolated_tempo(&sheet, Fraction::of(1.0, 1.0)), -1.0);
         assert_eq!(cte.get_interpolated_tempo(&sheet, Fraction::of(10.0, 4.0)), -2.0);
-    }
-
-    #[test]
-    fn js_min_max_propagate_nan() {
-        assert!(js_max(0.0, js_min(250.0, f64::NAN)).is_nan());
-        assert_eq!(js_max(0.0, js_min(250.0, 300.0)), 250.0);
-        assert!(js_max(-0.0, 0.0).is_sign_positive());
-        assert!(js_min(0.0, -0.0).is_sign_negative());
     }
 }

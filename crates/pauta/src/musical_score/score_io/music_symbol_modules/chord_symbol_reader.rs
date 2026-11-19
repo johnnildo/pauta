@@ -9,7 +9,7 @@ use crate::common::data_objects::{AccidentalEnum, NoteEnum, Pitch};
 use crate::common::file_io::IXmlElement;
 use crate::musical_score::ix::ChordSymbolContainerIx;
 use crate::musical_score::music_sheet::MusicSheet;
-use crate::musical_score::sub_instrument::js_trim;
+use crate::common::js::{js_parse_int, js_trim};
 use crate::musical_score::voice_data::chord_symbol_container::{
     ChordDegreeText, ChordSymbolContainer, ChordSymbolEnum, Degree,
 };
@@ -130,23 +130,6 @@ impl ChordSymbolReader {
 /// `NoteEnum[name]` when it yields a member.
 fn note_enum_from_name(name: &str) -> Option<NoteEnum> {
     Pitch::PITCH_ENUM_VALUES.iter().copied().find(|n| Pitch::get_note_enum_string(*n) == name)
-}
-
-/// `parseInt(s, 10)`: leading whitespace, optional sign, then as many digits as there are;
-/// NaN without digits.
-pub(crate) fn js_parse_int(s: &str) -> f64 {
-    let s = s.trim_start_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}');
-    let (negative, rest) = match s.as_bytes().first() {
-        Some(b'-') => (true, &s[1..]),
-        Some(b'+') => (false, &s[1..]),
-        _ => (false, s),
-    };
-    let digits_end = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
-    if digits_end == 0 {
-        return f64::NAN;
-    }
-    let value: f64 = rest[..digits_end].parse().expect("ASCII digits parse as f64");
-    if negative { -value } else { value }
 }
 
 #[cfg(test)]
