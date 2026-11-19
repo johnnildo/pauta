@@ -116,3 +116,6 @@ Chrome and writes `tests/golden/vexflow/<case>.json` (committed). Text calibrati
 - 18-Nov-2026: workspace created; `Fraction` ported with OSMD's tests plus parity cases.
 - 18-Nov-2026: renamed osmd-rs -> pauta (crates osmd -> pauta, vexflow -> pauta-engrave).
 - 18-Nov-2026: `Pitch` ported (14 tests, 5 of them OSMD's). M0 done: golden dumps for the 4 fixtures.
+- 18-Nov-2026: pauta-engrave foundation: tables, music, element, glyph, bounding boxes, the `Vf`
+  arena with stubs for the whole scope, the stave side (stave, barline, clef, key and time
+  signature), RecordingContext and the golden runner (48 cases, all matching).
