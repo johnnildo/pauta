@@ -2,6 +2,10 @@
 // piano-practice's Electron uses), for comparing the Rust port against.
 //
 //   node tools/golden/dump.mjs [--width 1200] [--out tests/golden] score.musicxml...
+//   node tools/golden/dump.mjs --walk-only --out tests/golden/samples score.(xml|musicxml|mxl)...
+//
+// --walk-only writes only the cursor walk, to <out>/<file name>.json (extension kept), and
+// loads .mxl files as binary.
 //
 // Writes <out>/<score>.json with the cursor walk and the graphical bounding boxes, both in
 // OSMD units (1 unit = 10 px at zoom 1). Needs google-chrome-stable and OSMD's bundle
@@ -15,14 +19,16 @@ import { basename, join, resolve } from "node:path";
 const args = process.argv.slice(2);
 let width = 1200;
 let outDir = "tests/golden";
+let walkOnly = false;
 const scores = [];
 for (let i = 0; i < args.length; i++) {
   if (args[i] === "--width") width = Number(args[++i]);
   else if (args[i] === "--out") outDir = args[++i];
+  else if (args[i] === "--walk-only") walkOnly = true;
   else scores.push(args[i]);
 }
 if (scores.length === 0) {
-  console.error("usage: dump.mjs [--width px] [--out dir] score.musicxml...");
+  console.error("usage: dump.mjs [--width px] [--out dir] [--walk-only] score.musicxml...");
   process.exit(2);
 }
 
@@ -30,7 +36,7 @@ const bundle = resolve(process.env.OSMD_BUNDLE ?? join(homedir(),
   "repos/Typescript/Desktop/piano-practice/node_modules/opensheetmusicdisplay/build/opensheetmusicdisplay.min.js"));
 
 // Runs inside the page. Kept free of closures over this file so it can be stringified.
-async function pageMain(xml, width) {
+async function pageMain(xml, width, walkOnly, mxlBase64) {
   const r4 = (v) => Math.round(v * 1e4) / 1e4;
   const frac = (f) => (f ? { s: f.toString(), real: r4(f.RealValue) } : null);
   const box = (o) => {
@@ -48,7 +54,14 @@ async function pageMain(xml, width) {
     autoResize: false, backend: "svg", drawTitle: true, drawComposer: true,
     preferredSkyBottomLineBatchCalculatorBackend: 0, // Plain; the port has no WebGL path
   });
-  await osmd.load(xml);
+  if (mxlBase64) {
+    const bin = atob(mxlBase64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    await osmd.load(new Blob([bytes]));
+  } else {
+    await osmd.load(xml);
+  }
   osmd.render();
 
   const cursor = osmd.cursor;
@@ -82,6 +95,8 @@ async function pageMain(xml, width) {
     cursor.next();
   }
 
+  if (walkOnly) return { osmdVersion: osmd.Version, walk };
+
   const pages = osmd.GraphicSheet.MusicPages.map((page) => ({
     box: box(page),
     systems: page.MusicSystems.map((system) => ({
@@ -109,7 +124,9 @@ async function pageMain(xml, width) {
 }
 
 function dumpOne(scorePath) {
-  const xml = readFileSync(scorePath, "utf8");
+  const isMxl = walkOnly && scorePath.endsWith(".mxl");
+  const xml = isMxl ? "" : readFileSync(scorePath, "utf8");
+  const mxlBase64 = isMxl ? readFileSync(scorePath).toString("base64") : "";
   const dir = mkdtempSync(join(tmpdir(), "pauta-golden-"));
   try {
     const lit = (v) => JSON.stringify(v).replaceAll("</", "<\\/");
@@ -119,7 +136,7 @@ function dumpOne(scorePath) {
 <body><div id="score"></div><pre id="golden"></pre><pre id="error"></pre>
 <script>
 ${pageMain.toString()}
-pageMain(${lit(xml)}, ${width})
+pageMain(${lit(xml)}, ${width}, ${walkOnly}, ${lit(mxlBase64)})
   .then((r) => {
     const bytes = new TextEncoder().encode(JSON.stringify(r));
     let bin = ""; for (const b of bytes) bin += String.fromCharCode(b);
@@ -153,10 +170,13 @@ let failed = 0;
 for (const score of scores) {
   try {
     const result = dumpOne(score);
-    const out = join(outDir, basename(score).replace(/\.(musicxml|xml)$/, "") + ".json");
+    const out = walkOnly
+      ? join(outDir, basename(score) + ".json")
+      : join(outDir, basename(score).replace(/\.(musicxml|xml)$/, "") + ".json");
     writeFileSync(out, JSON.stringify(result, null, 1) + "\n");
     const notes = result.walk.reduce((n, s) => n + s.notes.length, 0);
-    console.log(`${out}: ${result.walk.length} cursor steps, ${notes} notes, ${result.pages.length} page(s)`);
+    const pages = walkOnly ? "" : `, ${result.pages.length} page(s)`;
+    console.log(`${out}: ${result.walk.length} cursor steps, ${notes} notes${pages}`);
   } catch (e) {
     failed++;
     console.error(`${score}: ${e.message}`);

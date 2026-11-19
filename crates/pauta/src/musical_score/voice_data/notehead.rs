@@ -71,3 +71,35 @@ pub enum NoteHeadShape {
     TriangleInverted,
     X,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // From OSMD test/MusicalScore/VoiceData/Notehead_Test.ts
+    #[test]
+    fn shape_type_xml_to_shape() {
+        let cases = [
+            ("none", NoteHeadShape::None),
+            ("normal", NoteHeadShape::Normal),
+            ("x", NoteHeadShape::X),
+            ("diamond", NoteHeadShape::Diamond),
+            ("slash", NoteHeadShape::Slash),
+            ("triangle", NoteHeadShape::Triangle),
+            ("inverted triangle", NoteHeadShape::TriangleInverted),
+            ("square", NoteHeadShape::Square),
+            ("rectangle", NoteHeadShape::Rectangle),
+            ("circle-x", NoteHeadShape::Circlex),
+            // case-insensitive
+            ("NONE", NoteHeadShape::None),
+            ("NoNe", NoteHeadShape::None),
+            ("NORMAL", NoteHeadShape::Normal),
+            // unknown shapes default to normal
+            ("unknown", NoteHeadShape::Normal),
+            ("invalid", NoteHeadShape::Normal),
+        ];
+        for (xml, shape) in cases {
+            assert_eq!(Notehead::shape_type_xml_to_shape(xml), shape, "{xml}");
+        }
+    }
+}

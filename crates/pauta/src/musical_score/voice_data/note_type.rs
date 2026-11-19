@@ -79,3 +79,21 @@ impl NoteTypeHandler {
         Ok(Fraction::of(n, d))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // From OSMD test/MusicalScore/VoiceData/NoteType_Test.ts
+    #[test]
+    fn parses_32nd() {
+        assert_eq!(NoteTypeHandler::string_to_note_type("32nd"), NoteType::_32nd);
+    }
+
+    #[test]
+    fn parses_all_xml_values() {
+        for (i, value) in NoteTypeHandler::NOTE_TYPE_XML_VALUES.iter().enumerate() {
+            assert_eq!(NoteTypeHandler::string_to_note_type(value) as usize, i);
+        }
+    }
+}
