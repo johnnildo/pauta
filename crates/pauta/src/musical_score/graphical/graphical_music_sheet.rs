@@ -247,4 +247,51 @@ pub(crate) mod test_support {
     pub fn empty_graphical_sheet() -> GraphicalMusicSheet {
         GraphicalMusicSheet::new(MusicSheet::new(), Box::new(HalfWidthTextMeasurer))
     }
+
+    /// A graphical sheet over a sheet read from MusicXML (by M1's `OpenSheetMusicDisplay::load`).
+    pub fn graphical_sheet_from_musicxml(xml: &str) -> GraphicalMusicSheet {
+        use crate::open_sheet_music_display::{LoadContent, OpenSheetMusicDisplay};
+        let mut osmd = OpenSheetMusicDisplay::new();
+        osmd.load(LoadContent::Str(xml), "Untitled Score").expect("test MusicXML loads");
+        GraphicalMusicSheet::new(osmd.sheet().expect("sheet").clone(), Box::new(HalfWidthTextMeasurer))
+    }
+}
+
+// Ported by fork F for MusicSystemBuilder (the owner, fork E, may replace this).
+mod fork_f_system_builder {
+    use super::*;
+    use crate::musical_score::ix::*;
+
+    impl GraphicalMusicSheet {
+        pub fn get_visible_staves_indices_from_source_measure(&self, visible_measures: &[GraphicalMeasureIx]) -> Vec<usize> {
+            let mut visible_instruments: Vec<InstrumentIx> = Vec::new();
+            for &m in visible_measures {
+                let instrument = self.sheet.staff(self[m].parent_staff.unwrap()).parent_instrument;
+                if !visible_instruments.contains(&instrument) {
+                    visible_instruments.push(instrument);
+                }
+            }
+            let mut result = Vec::new();
+            for instrument in visible_instruments {
+                let index = self.sheet.get_global_staff_index_of_first_staff(instrument);
+                for j in 0..self.sheet.instrument(instrument).staves.len() {
+                    result.push(index + j);
+                }
+            }
+            result
+        }
+
+        pub fn get_graphical_measure_from_source_measure_and_index(
+            &self,
+            source_measure: SourceMeasureIx,
+            staff_index: usize,
+        ) -> Option<GraphicalMeasureIx> {
+            for list in &self.measure_list {
+                if list.first().copied().flatten().and_then(|m| self[m].parent_source_measure) == Some(source_measure) {
+                    return list.get(staff_index).copied().flatten();
+                }
+            }
+            None
+        }
+    }
 }
