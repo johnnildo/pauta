@@ -20,8 +20,10 @@ impl Note {
 
     /// `reset()` given the note's stave.
     pub fn reset_with(&mut self, stave: Option<&crate::stave::Stave>) {
-        if let NoteKind::Stave(_) = self.kind {
-            StaveNote::reset(self, stave);
+        match self.kind {
+            NoteKind::Stave(_) => StaveNote::reset(self, stave),
+            NoteKind::Tab(_) => crate::tabnote::TabNote::reset(self, stave),
+            _ => {}
         }
     }
 
@@ -90,13 +92,13 @@ impl Note {
         vf[id].tuplet = tuplet;
     }
 
-    /// `addToModifierContext(mc)`, with the StaveNote and GhostNote overrides.
+    /// `addToModifierContext(mc)`, with the StaveNote, TabNote, GhostNote and ClefNote overrides.
     pub fn add_to_modifier_context(vf: &mut Vf, id: NoteId, mc: ModifierContextId) {
         match vf[id].kind {
             NoteKind::Stave(_) => StaveNote::add_to_modifier_context(vf, id, mc),
-            NoteKind::Ghost(_) => {}
-            NoteKind::Tab(_) => todo!("TODO(port): tabnote.js addToModifierContext"),
-            NoteKind::NoteHead(_) | NoteKind::Clef(_) => {
+            NoteKind::Ghost(_) | NoteKind::Clef(_) => {}
+            NoteKind::Tab(_) => crate::tabnote::TabNote::add_to_modifier_context(vf, id, mc),
+            NoteKind::NoteHead(_) => {
                 let note = &mut vf[id];
                 note.modifier_context = Some(mc);
                 note.pre_formatted = false;
@@ -104,14 +106,14 @@ impl Note {
         }
     }
 
-    /// `preFormat()`, with the StaveNote, NoteHead and GhostNote overrides.
+    /// `preFormat()`, with the StaveNote, NoteHead, GhostNote, TabNote and ClefNote overrides.
     pub fn pre_format(vf: &mut Vf, id: NoteId) {
         match vf[id].kind {
             NoteKind::Stave(_) => StaveNote::pre_format(vf, id),
             NoteKind::NoteHead(_) => NoteHead::pre_format(vf, id),
             NoteKind::Ghost(_) => GhostNote::pre_format(vf, id),
-            NoteKind::Tab(_) => todo!("TODO(port): tabnote.js preFormat"),
-            NoteKind::Clef(_) => todo!("TODO(port): clefnote.js preFormat"),
+            NoteKind::Tab(_) => crate::tabnote::TabNote::pre_format(vf, id),
+            NoteKind::Clef(_) => crate::clefnote::ClefNote::pre_format(vf, id),
         }
     }
 

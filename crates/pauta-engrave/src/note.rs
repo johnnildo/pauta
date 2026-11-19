@@ -382,18 +382,31 @@ impl Note {
         self.stave
     }
 
-    /// `setStave(stave)`, with its overrides (StaveNote, NoteHead).
+    /// `setStave(stave)`, with its overrides (StaveNote, NoteHead, TabNote), for a stave
+    /// without a context.
     pub fn set_stave(vf: &mut Vf, id: NoteId, stave: StaveId) {
-        let Vf { notes, staves, .. } = vf;
-        notes[id.0 as usize].set_stave_with(stave, &staves[stave.0 as usize]);
+        Note::set_stave_ctx(vf, id, stave, None);
     }
 
-    /// `setStave` given the stave itself (for callers that hold the arena split).
+    /// `setStave(stave)` where `ctx` is the stave's context (JS `stave.context`), which TabNote
+    /// measures its frets with.
+    pub fn set_stave_ctx(vf: &mut Vf, id: NoteId, stave: StaveId, ctx: Option<&mut dyn RenderContext>) {
+        let Vf { notes, staves, .. } = vf;
+        let note = &mut notes[id.0 as usize];
+        let stave_ref = &staves[stave.0 as usize];
+        match &note.kind {
+            NoteKind::Tab(_) => TabNote::set_stave_with(note, stave, stave_ref, ctx),
+            _ => note.set_stave_with(stave, stave_ref),
+        }
+    }
+
+    /// `setStave` given the stave itself (for callers that hold the arena split); no context.
     pub fn set_stave_with(&mut self, stave_id: StaveId, stave: &Stave) {
         match &self.kind {
             NoteKind::Stave(_) => StaveNote::set_stave(self, stave_id, stave),
             NoteKind::NoteHead(_) => NoteHead::set_stave(self, stave_id, stave),
-            NoteKind::Ghost(_) | NoteKind::Tab(_) | NoteKind::Clef(_) => self.set_stave_base(stave_id, stave),
+            NoteKind::Tab(_) => TabNote::set_stave_with(self, stave_id, stave, None),
+            NoteKind::Ghost(_) | NoteKind::Clef(_) => self.set_stave_base(stave_id, stave),
         }
     }
 
@@ -409,8 +422,8 @@ impl Note {
             NoteKind::Stave(s) if s.grace.is_some() => crate::gracenote::GraceNote::CATEGORY,
             NoteKind::Stave(_) => StaveNote::CATEGORY,
             NoteKind::NoteHead(_) => NoteHead::CATEGORY,
-            NoteKind::Tab(_) => "tabnotes",
-            NoteKind::Clef(_) => "clefnote",
+            NoteKind::Tab(_) => TabNote::CATEGORY,
+            NoteKind::Clef(_) => ClefNote::CATEGORY,
             NoteKind::Ghost(_) => Note::CATEGORY,
         }
     }
@@ -445,6 +458,7 @@ impl Note {
     pub fn get_line_for_rest(&self) -> f64 {
         match &self.kind {
             NoteKind::Stave(s) => s.get_line_for_rest(),
+            NoteKind::Tab(_) => TabNote::get_line_for_rest(self),
             _ => 0.0,
         }
     }
@@ -454,7 +468,11 @@ impl Note {
     }
 
     /// `glyph.getWidth(render_options.glyph_font_scale)`: builds a Glyph (bumps the Element id).
+    /// TabNote replaces the glyph's `getWidth` by its own width.
     pub fn get_glyph_width(&self) -> f64 {
+        if let NoteKind::Tab(_) = self.kind {
+            return self.width;
+        }
         self.glyph.as_ref().expect("note.js getGlyphWidth: no glyph").get_width(self.render_options.glyph_font_scale)
     }
 
@@ -545,6 +563,7 @@ impl Note {
     pub fn has_stem(&self) -> bool {
         match &self.kind {
             NoteKind::Stave(_) => self.glyph.as_ref().is_some_and(|g| g.stem),
+            NoteKind::Tab(_) => TabNote::has_stem(self),
             _ => false,
         }
     }
@@ -583,6 +602,7 @@ impl Note {
     pub fn get_modifier_start_xy(&self, vf: &Vf, position: Position, index: usize, force_flag_right: bool) -> vex::Result<Point> {
         match &self.kind {
             NoteKind::Stave(_) => StaveNote::get_modifier_start_xy(self, vf, position, index, force_flag_right),
+            NoteKind::Tab(_) => TabNote::get_modifier_start_xy(self, vf, position, index),
             _ => {
                 if !self.pre_formatted {
                     return Err(RuntimeError::new("UnformattedNote", "Can't call GetModifierStartXY on an unformatted note"));
@@ -699,8 +719,8 @@ impl Note {
                 Ok(())
             }
             NoteKind::Ghost(_) => GhostNote::draw(vf, id, ctx),
-            NoteKind::Tab(_) => todo!("TODO(port): tabnote.js draw"),
-            NoteKind::Clef(_) => todo!("TODO(port): clefnote.js draw"),
+            NoteKind::Tab(_) => TabNote::draw(vf, id, ctx),
+            NoteKind::Clef(_) => ClefNote::draw(vf, id, ctx),
         }
     }
 

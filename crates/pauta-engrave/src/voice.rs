@@ -199,6 +199,11 @@ impl Voice {
 
     /// `preFormat()`: puts tickables without a stave on the voice's stave.
     pub fn pre_format(vf: &mut Vf, voice: VoiceId) {
+        Voice::pre_format_ctx(vf, voice, None);
+    }
+
+    /// `preFormat()` where `ctx` is the voice stave's context (see `Note::set_stave_ctx`).
+    pub fn pre_format_ctx(vf: &mut Vf, voice: VoiceId, mut ctx: Option<&mut dyn RenderContext>) {
         if vf[voice].pre_formatted {
             return;
         }
@@ -206,13 +211,14 @@ impl Voice {
         let tickables = vf[voice].tickables.clone();
         for t in tickables {
             if vf[t].get_stave().is_none() {
-                Note::set_stave(vf, t, stave.expect("voice.js preFormat: tickable and voice without stave"));
+                Note::set_stave_ctx(vf, t, stave.expect("voice.js preFormat: tickable and voice without stave"), ctx.as_deref_mut().map(|c| c as &mut dyn RenderContext));
             }
         }
         vf[voice].pre_formatted = true;
     }
 
-    /// `draw(context, stave = this.stave)`.
+    /// `draw(context, stave = this.stave)`. The tickables are put on the stave with `context` as
+    /// its context (JS uses `stave.context`, the same one when the stave was drawn with it).
     pub fn draw(vf: &mut Vf, voice: VoiceId, ctx: &mut dyn RenderContext, stave: Option<StaveId>) -> vex::Result<()> {
         vf[voice].element.set_rendered(true);
         let stave = stave.or(vf[voice].stave);
@@ -220,7 +226,7 @@ impl Voice {
         let tickables = vf[voice].tickables.clone();
         for (i, &t) in tickables.iter().enumerate() {
             if let Some(s) = stave {
-                Note::set_stave(vf, t, s);
+                Note::set_stave_ctx(vf, t, s, Some(&mut *ctx));
             }
 
             if vf[t].get_stave().is_none() {
