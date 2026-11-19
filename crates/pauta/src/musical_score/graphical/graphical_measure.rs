@@ -74,6 +74,36 @@ pub struct VexFlowMeasurePart {
     pub stave: Option<pauta_engrave::vf::StaveId>,
     /// `connectors: VF.StaveConnector[]`.
     pub connectors: Vec<pauta_engrave::staveconnector::StaveConnector>,
+    /// `vfVoices: {[voiceID]: VF.Voice}` (integer keys: ascending iteration).
+    pub vf_voices: std::collections::BTreeMap<i64, pauta_engrave::vf::VoiceId>,
+    /// `vfTies: VF.StaveTie[]` (also tab ties and slides).
+    pub vf_ties: Vec<pauta_engrave::stavetie::StaveTie>,
+    /// `formatVoices`, set by `MusicSheetCalculator::calculate_measure_x_layout`.
+    pub format_voices: Option<FormatVoices>,
+}
+
+/// The `formatVoices` closure `calculateMeasureXLayout` gives every visible measure of a source
+/// measure: all of them share one `VF.Formatter` and the voices of the whole vertical slice, and
+/// format them to the stave of the measure it is called on.
+#[derive(Clone, Debug)]
+pub struct FormatVoices {
+    pub formatter: std::rc::Rc<std::cell::RefCell<pauta_engrave::formatter::Formatter>>,
+    pub all_voices: Vec<pauta_engrave::vf::VoiceId>,
+    /// `formatVoicesAlignRests` rather than `formatVoicesDefault`.
+    pub align_rests: bool,
+}
+
+impl FormatVoices {
+    /// `formatVoices(w, p)`: `w` is unused, as in OSMD.
+    pub fn call(&self, g: &mut GraphicalMusicSheet, parent: GraphicalMeasureIx, _width: f64) {
+        let stave = GraphicalMeasure::get_vf_stave(g, parent);
+        let options = pauta_engrave::formatter::FormatOptions { align_rests: self.align_rests, stave: None };
+        // a VexFlow error here is not caught by OSMD
+        self.formatter
+            .borrow_mut()
+            .format_to_stave(&mut g.vf, &self.all_voices, stave, options)
+            .expect("VF.Formatter.formatToStave");
+    }
 }
 
 impl GraphicalMeasure {
@@ -473,8 +503,15 @@ impl GraphicalMeasure {
         g[this].vf.connectors.push(connector);
     }
 
-    /// `format()`: interim no-op until VexFlowMeasure is ported.
-    pub fn format(_g: &mut GraphicalMusicSheet, _this: GraphicalMeasureIx) {}
+    /// `format()`: formats the voices of the vertical slice to this measure's width.
+    pub fn format(g: &mut GraphicalMusicSheet, this: GraphicalMeasureIx) {
+        if let Some(format_voices) = g[this].vf.format_voices.clone() {
+            let size = g.boxes[g[this].position_and_shape].size();
+            let width =
+                (size.width - g[this].begin_instructions_width - g[this].end_instructions_width) * UNIT_IN_PIXELS;
+            format_voices.call(g, this, width);
+        }
+    }
 
     /// `draw(ctx)`: interim, only the stave and the connectors.
     pub fn draw(
