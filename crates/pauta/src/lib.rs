@@ -3,3 +3,4 @@
 
 pub mod common;
 pub mod musical_score;
+pub mod open_sheet_music_display;

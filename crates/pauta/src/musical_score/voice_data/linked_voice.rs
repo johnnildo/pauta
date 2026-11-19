@@ -7,7 +7,7 @@ use crate::musical_score::voice_data::voice::Voice;
 pub struct LinkedVoice;
 
 impl LinkedVoice {
-    pub fn new(parent: InstrumentIx, voice_id: f64, master: VoiceIx) -> Voice {
+    pub fn create(parent: InstrumentIx, voice_id: f64, master: VoiceIx) -> Voice {
         let mut voice = Voice::new(parent, voice_id);
         voice.master = Some(master);
         voice
