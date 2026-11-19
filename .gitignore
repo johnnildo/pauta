@@ -1,2 +1,3 @@
 target/
 tests/golden/samples/
+tests/golden/samples-full/
