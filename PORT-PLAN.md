@@ -62,6 +62,36 @@ Parity is checked against the original, not by eye:
    then OSMD's `test/data`.
 4. OSMD's own unit tests (`test/`) ported next to the code they cover.
 
+Cursor-walk parity over OSMD's sample scores (walk-only goldens, gitignored, ~5 min):
+
+    node tools/golden/dump.mjs --walk-only --out tests/golden/samples       ~/repos/reference/osmd-1.9.7/test/data/*.{xml,musicxml,mxl}
+
+`cargo test -p pauta --test cursor_walk` then compares the fixtures and every sample present
+(scores from `$OSMD_TEST_DATA`, default `~/repos/reference/osmd-1.9.7/test/data`). A sample
+that differs fails the test unless its file name is listed (in backticks) under "Known walk
+mismatches" below.
+
+## Known walk mismatches
+
+None: all 259 sample scores (212 .musicxml, 31 .xml, 16 .mxl) walk exactly like OSMD 1.9.7
+(18-Nov-2026).
+
+## Deferred to the layout stream (M1 notes)
+
+- `Cursor`: the cursor image (`show`/`hide` drawing, `update` positioning, page switching,
+  `GNotesUnderCursor`). `update()` moves the iterator only while the cursor is shown, and only
+  to work out a draw position; a hidden cursor (OSMD's default, and the golden dumps') never
+  does, so `next`/`previous`/`NotesUnderCursor` here equal OSMD's.
+- Model state the calculator writes during `render()`: `Note.halfTone` for transposed scores
+  (`checkNoteForAccidental`), `TransposedPitch`, `Note.state`, `SourceMeasure.VerticalMeasureList`,
+  `isReducedToMultiRest`/multi-rest numbering, `HasChordSymbols`, `RhythmPrinted`, the
+  `MinMeasureToDrawIndex` adjustment for pickup measures in `render()`. None of these change
+  the walk without transposition or a draw range.
+- `EngravingRules.NoteToGraphicalNoteMap` holds graphical-note handles the layout stream defines.
+- Not ported: `AJAX.ts`, `OSMDOptions` backend options, the graphical interfaces
+  (`IGraphicalSymbolFactory`, `ITextMeasurer`, `IStafflineNoteCalculator`, `IQualityFeedbackTone`),
+  `ITextTranslation` (OSMD returns the default text; the port uses it directly).
+
 ## Milestones
 
 | # | Deliverable | Done when |
@@ -79,3 +109,11 @@ Parity is checked against the original, not by eye:
 - 18-Nov-2026: workspace created; `Fraction` ported with OSMD's tests plus parity cases.
 - 18-Nov-2026: renamed osmd-rs -> pauta (crates osmd -> pauta, vexflow -> pauta-engrave).
 - 18-Nov-2026: `Pitch` ported (14 tests, 5 of them OSMD's). M0 done: golden dumps for the 4 fixtures.
+- 18-Nov-2026: M1 done (branch `m1-model`). Ported `Common` (DataObjects, Enums, FileIO on
+  roxmltree/zip, StringUtil), all of `MusicalScore` outside `Graphical` (model, VoiceData with
+  expressions/instructions/lyrics, MusicSource, MusicParts, ScoreIO with every
+  MusicSymbolModules reader), `Graphical/EngravingRules.ts` (complete) with `DrawingEnums`, the
+  model part of `OpenSheetMusicDisplay.load` and the iteration part of `Cursor`. Arena model
+  with typed indices (`musical_score/ix.rs`). Cursor walk equals OSMD's on the 4 fixtures and all
+  259 OSMD sample scores; OSMD's reader/cursor unit tests ported (Xml, Mxl, MusicSheetReader,
+  Key, Notehead, NoteType, OSMD cursor tests).
