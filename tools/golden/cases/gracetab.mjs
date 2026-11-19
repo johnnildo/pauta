@@ -3,7 +3,7 @@
 // VexFlow's gracenote_tests.js, notesubgroup_tests.js, clef_tests.js, tabnote_tests.js,
 // bend_tests.js, vibrato_tests.js, style_tests.js, accidental_tests.js, formatter_tests.js and
 // OSMD's call patterns. Factory tests are rewritten with plain constructors; what needs beams
-// or ties (beamed grace notes, slurs) is in gracetab_pending.mjs; BarNote and TimeSigNote (not
+// or ties (beamed grace notes, slurs) is in gracebeam.mjs; BarNote and TimeSigNote (not
 // ported) are left out of the sub-groups.
 
 export function addCases(add, { R, K, NEW, U, ctx }) {

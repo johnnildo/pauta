@@ -2,7 +2,7 @@
 // tickcontext, modifiercontext, voice, formatter, ghostnote, gracenote), adapted from VexFlow's
 // tests and OSMD's call patterns. Factory/EasyScore tests are rewritten with plain
 // constructors; parts that need beams, articulations, annotations, tuplets or tab are left
-// out (their agents add them).
+// out here (the full tests are in crossarea.mjs).
 
 export function addCases(add, { R, K, NEW, U, ctx }) {
   let uid = 0;

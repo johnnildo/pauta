@@ -3,7 +3,7 @@
 // stringnumber, strokes, percussion, stavenote) and OSMD's VexFlowConverter / VexFlowMeasure
 // call patterns. Factory/EasyScore tests are rewritten with plain constructors (Factory draw
 // order: staves and notes in creation order). Beams are left out where the point of the test
-// survives without them; tab-note parts are not here (see the port plan).
+// survives without them; the tests with their beams and the tab-note parts are in crossarea.mjs.
 
 export function addCases(add, { R, K, NEW, U, ctx }) {
   let uid = 0;

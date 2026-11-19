@@ -134,6 +134,13 @@ Chrome and writes `tests/golden/vexflow/<case>.json` (committed). Text calibrati
   vibratos, `Formatter.FormatAndDrawTab`; `get_semibrave_rest` builds a real NoteHead. 36 golden
   cases (`tools/golden/cases/gracetab.mjs`), all matching; beamed and slurred grace notes (9 cases,
   `gracebeam.mjs`) followed once beams and ties were merged, all matching.
+- 19-Nov-2026: pauta-engrave cross-area goldens (`tools/golden/cases/crossarea.mjs`, 73 cases): tab
+  ties, slides and beams on TabNotes; modifiers on beamed and tab notes; the note, rest,
+  percussion, three-voice, rhythm and stave tests with their beams, tuplets and notes. 406 golden
+  cases, all matching. Fixed on the way: TabNote.reset re-measures its frets with the stave's
+  context (`*_ctx` stem-direction and Beam fns), TabSlide's undefined font family
+  (`RenderContext::set_font_opt`). Not ported, so not cases: Proportional Formatting (System),
+  the TextNote/TimeSigNote/BarNote/KeySigNote parts, Bach (System).
 
 ## Known engrave mismatches
 

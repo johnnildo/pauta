@@ -4,9 +4,9 @@
 // VexFlow's tests use Factory and EasyScore; `factory()` below replays what they do with plain
 // constructors: EasyScore notes are `new StaveNote({ keys, duration, dots, type, clef,
 // auto_stem })` on the factory's last stave, then `setStemDirection`, accidentals and dots;
-// `draw()` draws the staves, the voices, then every other element in creation order. Tab-note
-// tests are left out until tabnote.js is ported (TabTie and TabSlide run on stave notes here),
-// as are the beam tests with annotations and articulations.
+// `draw()` draws the staves, the voices, then every other element in creation order. TabTie and
+// TabSlide run on stave notes here; the tab-note tests and the beam tests with annotations and
+// articulations are in crossarea.mjs.
 
 export function addCases(add, { R, K, NEW, U, ctx }) {
   const STYLE = (s) => K(`PedalMarking.Styles.${s}`);
