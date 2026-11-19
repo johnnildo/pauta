@@ -530,6 +530,16 @@ pub fn set(env: &mut Env, this: &Val, path: &str, v: &Val) -> Option<Result<(), 
 }
 
 pub fn constant(path: &str) -> Option<Val> {
+    let category = match path {
+        "TimeSignature.CATEGORY" => Some(pauta_engrave::timesignature::TimeSignature::CATEGORY),
+        "KeySignature.CATEGORY" => Some(pauta_engrave::keysignature::KeySignature::CATEGORY),
+        "Clef.CATEGORY" => Some(pauta_engrave::clef::Clef::CATEGORY),
+        "Barline.CATEGORY" => Some(pauta_engrave::stavebarline::Barline::CATEGORY),
+        _ => None,
+    };
+    if let Some(c) = category {
+        return Some(Val::Str(c.to_string()));
+    }
     let (class, rest) = path.split_once('.')?;
     let v = match (class, rest) {
         ("Barline", t) => {

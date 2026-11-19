@@ -494,4 +494,622 @@ export function addCases(add, helpers) {
     ops.push(fad("s", names), ...drawStave("b0"), ...drawStave("b1"));
     add("tremolo_beamed", "tremolo.js: strokes on beamed notes (y_offset_for_beam), stems up and down", ops, { width: 500, height: 195 });
   }
+
+  // ==================================================================== note tests with their beams
+  // The note-core cases of notes.mjs left the beams (and tuplets) out; these are the full tests.
+  const FS = (c) => ({ fillStyle: c, strokeStyle: c });
+  const staveNotes = (ops, prefix, structs) => structs.map((s, i) => {
+    ops.push(["new", `${prefix}${i}`, "StaveNote", s]);
+    return `${prefix}${i}`;
+  });
+  const beamOps = (ops, name, notes) => ops.push(["new", name, "Beam", notes.map(R)]);
+
+  // ------------------------------------------------------------------ ghostnote_tests.js
+  {
+    const f = factory(550, 200);
+    const stave = f.Stave();
+    const a = f.notes("f#5/4, f5, db5, c5, c5/8, d5, fn5, e5, d5, c5", { stem: "up" });
+    f.voice(a, "7/4");
+    const b = [
+      f.GhostNote({ duration: "2" }), f.StaveNote({ keys: ["f/4"], stem_direction: -1, duration: "4" }), f.GhostNote({ duration: "4" }),
+      f.StaveNote({ keys: ["e/4"], stem_direction: -1, duration: "4" }), f.GhostNote({ duration: "8" }),
+    ];
+    const d = f.StaveNote({ keys: ["d/4"], stem_direction: -1, duration: "8" });
+    f.call(d, "addAccidental", 0, R(f.Accidental({ type: "##" })));
+    b.push(d, f.StaveNote({ keys: ["c/4"], stem_direction: -1, duration: "8" }), f.StaveNote({ keys: ["c/4"], stem_direction: -1, duration: "8" }));
+    f.voice(b, "7/4");
+    f.Beam(a.slice(4, 8));
+    f.Beam(a.slice(8, 10));
+    f.format(f.voices.slice(), stave);
+    f.draw();
+    f.add("ghostnote_basic_beamed", "ghostnote_tests.js GhostNote Basic");
+  }
+  {
+    const f = factory(550, 200);
+    const stave = f.Stave();
+    const sn = (duration, key, stem_direction) => f.StaveNote({ duration, keys: [key], stem_direction });
+    const a = [f.GhostNote({ duration: "4d" }), sn("8", "f/5", 1), sn("4", "d/5", 1), sn("8", "c/5", 1), sn("16", "c/5", 1), sn("16", "d/5", 1),
+      f.GhostNote({ duration: "2dd" }), sn("8", "f/5", 1)];
+    f.voice(a, "8/4");
+    const b = [sn("4", "f/4", -1), sn("8", "e/4", -1), sn("8", "d/4", -1), f.GhostNote({ duration: "4dd" }), sn("16", "c/4", -1), sn("2", "c/4", -1),
+      sn("4", "d/4", -1), sn("8", "f/4", -1), sn("8", "e/4", -1)];
+    f.voice(b, "8/4");
+    const acc = (n, type) => f.call(n, "addAccidental", 0, R(f.Accidental({ type })));
+    acc(a[1], "bb"); acc(a[4], "#"); acc(a[7], "n");
+    acc(b[0], "#"); acc(b[4], "b"); acc(b[5], "#"); acc(b[7], "n");
+    f.Beam(a.slice(3, 6));
+    f.Beam(b.slice(1, 3));
+    f.Beam(b.slice(7, 9));
+    f.format(f.voices.slice(), stave);
+    f.draw();
+    f.add("ghostnote_dotted_beamed", "ghostnote_tests.js GhostNote Dotted");
+  }
+
+  // ------------------------------------------------------------------ stavenote_tests.js
+  {
+    const ops = [["new", "stave", "Stave", 10, 10, 650], ...drawStave("stave")];
+    const ds = ["1/2s", "ws", "hs", "qs", "8s", "16s", "32s", "64s", "128s"];
+    const n = staveNotes(ops, "n", [...ds.map((d) => ({ keys: ["b/4"], duration: d, stem_direction: -1 })),
+      ...ds.map((d) => ({ keys: ["b/4"], duration: d, stem_direction: 1 })),
+      ...[-1, -1, 1, 1].map((s) => ({ keys: ["b/4"], duration: "8s", stem_direction: s }))]);
+    beamOps(ops, "beam1", [n[16], n[17]]);
+    beamOps(ops, "beam2", [n[18], n[19]]);
+    ops.push(fad("stave", n, false), ...drawStave("beam1"), ...drawStave("beam2"));
+    add("stavenote_slash_beamed", "stavenote_tests.js StaveNote Draw - Slash", ops, { width: 700, height: 180 });
+  }
+  {
+    const ops = [["new", "stave", "Stave", 10, 10, 380], ["call", "stave", "setStyle", { strokeStyle: "#EEAAEE", lineWidth: 3 }], ...drawStave("stave")];
+    const n = staveNotes(ops, "n", [[["b/4"], -1], [["b/4"], -1], [["b/4"], -1], [["b/4"], -1], [["b/4"], -1], [["b/4"], 1], [["b/4"], 1],
+      [["d/6"], -1], [["c/6", "d/6"], -1], [["d/6", "e/6"], -1], [["e/6", "f/6"], -1]].map(([keys, s]) => ({ keys, duration: "8", stem_direction: s })));
+    [[0, 2], [3, 5], [5, 7], [7, 9]].forEach(([a, b], i) => beamOps(ops, `beam${i + 1}`, n.slice(a, b)));
+    ops.push(["call", "beam1", "setStyle", { fillStyle: "blue", strokeStyle: "blue" }]);
+    ops.push(["call", "n0", "setKeyStyle", 0, { fillStyle: "purple" }], ["call", "n0", "setStemStyle", { strokeStyle: "green" }]);
+    ops.push(["call", "n1", "setStemStyle", { strokeStyle: "orange" }], ["call", "n1", "setKeyStyle", 0, { fillStyle: "darkturquoise" }]);
+    ops.push(["call", "n5", "setStyle", { fillStyle: "tomato", strokeStyle: "tomato" }]);
+    ops.push(["call", "beam3", "setStyle", { shadowBlur: 20, shadowColor: "blue" }]);
+    ops.push(["call", "n9", "setLedgerLineStyle", { fillStyle: "lawngreen", strokeStyle: "lawngreen", lineWidth: 1 }]);
+    ops.push(["call", "n9", "setFlagStyle", { fillStyle: "orange", strokeStyle: "orange" }]);
+    ops.push(fad("stave", n, false));
+    for (let i = 1; i <= 4; i++) ops.push(...drawStave(`beam${i}`));
+    add("stavenote_beam_styles", "stavenote_tests.js Stave, Ledger Line, Beam, Stem and Flag Styles (lineWidth 3, not \"3\")", ops, { width: 400, height: 160 });
+  }
+  for (const [name, specs] of [
+    ["up", [["f/4", "8", 1, 1], ["f/4", "16", 1, 1], ["f/4", "32", 1, 1], ["f/4", "64", 1, 1], ["f/4", "128", 1, 2],
+      ["g/4", "8", 1, 1], ["g/4", "16", 1, 1], ["g/4", "32", undefined, 1], ["g/4", "64", 1, 1], ["g/4", "128", 1, 2]]],
+    ["down", [["e/5", "8", -1, 1], ["e/5", "16", -1, 1], ["e/5", "32", -1, 1], ["e/5", "64", -1, 1], ["e/5", "128", -1, 1],
+      ["d/5", "8", -1, 1], ["d/5", "16", -1, 1], ["d/5", "32", -1, 1], ["d/5", "64", -1, 1], ["d/5", "128", -1, 1]]],
+  ]) {
+    const ops = [["call", "ctx", "setFillStyle", "#221"], ["call", "ctx", "setStrokeStyle", "#221"], ["new", "stave", "Stave", 10, 10, 975]];
+    const n = specs.map(([key, duration, dir, dots], i) => {
+      const s = { keys: [key], duration };
+      if (dir !== undefined) s.stem_direction = dir;
+      ops.push(["new", `n${i}`, "StaveNote", s]);
+      for (let d = 0; d < dots; d++) ops.push(["call", `n${i}`, "addDotToAll"]);
+      return `n${i}`;
+    });
+    beamOps(ops, "beam", n);
+    ops.push(...drawStave("stave"));
+    n.forEach((x, i) => ops.push(["call", x, "setStave", R("stave")], ["new", `mc${i}`, "ModifierContext"], ["call", x, "addToModifierContext", R(`mc${i}`)],
+      ["new", `tc${i}`, "TickContext"], ["call", `tc${i}`, "addTickable", R(x)], ["call", `tc${i}`, "preFormat"], ["call", `tc${i}`, "setX", i * 65],
+      ["call", x, "setContext", ctx], ["call", x, "draw"], ["call", "ctx", "save"]));
+    ops.push(...drawStave("beam"));
+    ops.push(["probe", "n0.dotXY", "n0", "getModifierStartXY", 2, 0, { forceFlagRight: true }]);
+    add(`stavenote_dots_beams_${name}`, `stavenote_tests.js Beam and Dot Placement - Stem ${name === "up" ? "Up" : "Down"}`, ops,
+      { width: 800, height: 160 });
+  }
+  {
+    const f = factory(400, 160);
+    const stave = f.Stave({ x: 10, y: 10, width: 350 });
+    f.ops.push(["call", stave, "addClef", "treble"], ["call", stave, "addTimeSignature", "3/8"], ["new", "dur", "Fraction", 3, 8]);
+    const n0 = [f.StaveNote({ keys: ["c/4"], duration: "1r", align_center: true, duration_override: R("dur") })];
+    const n1 = [0, 1, 2].map(() => f.StaveNote({ keys: ["b/4"], duration: "8" }));
+    f.call(n1[1], "addAccidental", 0, R(f.Accidental({ type: "#" })));
+    f.Beam(n1);
+    const voices = [n0, n1].map((notes) => {
+      const v = f.Voice("3/8");
+      f.ops.push(["call", v, "setStrict", false], ["call", v, "addTickables", notes.map(R)]);
+      return v;
+    });
+    f.format(voices, stave);
+    f.draw();
+    f.add("stavenote_center_aligned_multivoice_beamed", "stavenote_tests.js Center Aligned Note - Multi Voice");
+  }
+
+  // ------------------------------------------------------------------ dot_tests.js
+  {
+    const ops = [["call", "ctx", "setFillStyle", "#221"], ["call", "ctx", "setStrokeStyle", "#221"], ["new", "stave", "Stave", 10, 10, 975], ...drawStave("stave")];
+    const notes = [
+      [["c/4", "e/4", "a/4", "b/4"], "w", undefined, 1], [["a/4", "b/4", "c/5"], "4", 1, 1], [["g/4", "a/4", "b/4"], "4", -1, 1],
+      [["e/4", "f/4", "b/4", "c/5"], "4", undefined, 1], [["g/4", "a/4", "d/5", "e/5", "g/5"], "4", -1, 1],
+      [["g/4", "b/4", "d/5", "e/5"], "4", -1, 1], [["e/4", "g/4", "b/4", "c/5"], "4", 1, 1],
+      [["d/4", "e/4", "f/4", "a/4", "c/5", "e/5", "g/5"], "2", undefined, 2],
+      [["f/4", "g/4", "a/4", "b/4", "c/5", "e/5", "g/5"], "16", -1, 3], [["f/4", "g/4", "a/4", "b/4", "c/5", "e/5", "g/5"], "16", 1, 3],
+      [["e/4", "g/4", "a/4", "b/4", "c/5", "e/5", "f/5"], "16", 1, 1], [["e/4", "g/4", "a/4", "b/4", "c/5"], "16", 1, 1],
+      [["e/4", "a/4", "b/4", "c/5"], "16", 1, 1],
+    ];
+    notes.forEach(([keys, duration, dir, dots], i) => {
+      const s = { keys, duration };
+      if (dir !== undefined) s.stem_direction = dir;
+      ops.push(["new", `n${i}`, "StaveNote", s]);
+      for (let d = 0; d < dots; d++) ops.push(["call", `n${i}`, "addDotToAll"]);
+    });
+    beamOps(ops, "beam", [`n${notes.length - 2}`, `n${notes.length - 1}`]);
+    notes.forEach((_, i) => {
+      const n = `n${i}`;
+      const tc = `tc${i}`;
+      ops.push(["call", n, "setStave", R("stave")], ["new", `mc${i}`, "ModifierContext"], ["call", n, "addToModifierContext", R(`mc${i}`)]);
+      ops.push(["new", tc, "TickContext"], ["call", tc, "addTickable", R(n)], ["call", tc, "preFormat"], ["call", tc, "setX", 30 + i * 65]);
+      ops.push(["call", n, "setContext", ctx], ["call", n, "draw"]);
+      ops.push(["call", "VF.Note", "plotMetrics", ctx, R(n), 140]);
+    });
+    ops.push(...drawStave("beam"));
+    add("dot_basic_beamed", "dot_tests.js Basic (without the legend)", ops, { width: 1000, height: 240 });
+  }
+
+  // ------------------------------------------------------------------ formatter_tests.js
+  for (const [name, justify, iterations] of [["no_justification", false, 0], ["justified", true, 0], ["justified_6_iterations", true, 6]]) {
+    const f = factory(600, 400);
+    const fmt = (voices, stave) => {
+      const fm = f.fresh("fmt");
+      f.ops.push(["new", fm, "Formatter"]);
+      for (const v of voices) f.ops.push(["call", fm, "joinVoices", [R(v)]]);
+      if (justify) f.ops.push(["call", fm, "formatToStave", voices.map(R), R(stave)]);
+      else f.ops.push(["call", fm, "format", voices.map(R), 0]);
+      for (let i = 0; i < iterations; i++) f.ops.push(["call", fm, "tune"]);
+      return fm;
+    };
+    const s11 = f.Stave({ y: 20, width: 275 });
+    f.ops.push(["call", s11, "addTrebleGlyph"], ["call", s11, "addTimeSignature", "6/8"]);
+    const v11 = f.voice(f.notes("f4/4, d4/8, g4/4, eb4/8"), "6/8");
+    const s21 = f.Stave({ y: 130, width: 275 });
+    f.ops.push(["call", s21, "addTrebleGlyph"], ["call", s21, "addTimeSignature", "6/8"]);
+    const n21 = f.notes("d4/8, d4, d4, d4, eb4, eb4");
+    const v21 = f.voice(n21, "6/8");
+    const s31 = f.Stave({ y: 250, width: 275 });
+    f.ops.push(["call", s31, "addClef", "bass"], ["call", s31, "addTimeSignature", "6/8"]);
+    const n31 = f.notes("a5/8, a5, a5, a5, a5, a5", { stem: "down" });
+    const v31 = f.voice(n31, "6/8");
+    f.StaveConnector(s21, s31, "brace");
+    f.Beam(n21.slice(0, 3));
+    f.Beam(n21.slice(3, 6));
+    f.Beam(n31.slice(0, 3));
+    f.Beam(n31.slice(3, 6));
+    const f1 = fmt([v11, v21, v31], s11);
+    const s12 = f.Stave({ x: 275, y: 20, width: 275 });
+    const v12 = f.voice(f.notes('ab4/4, bb4/8, (cb5 eb5)/4[stem="down"], d5/8[stem="down"]'), "6/8");
+    f.Stave({ x: 275, y: 130, width: 275 });
+    const v22 = f.voice(f.notes("(eb4 ab4)/4., (c4 eb4 ab4)/4, db5/8", { stem: "up" }), "6/8");
+    f.Stave({ x: 275, y: 250, width: 275 });
+    const n32 = f.notes("a5/8, a5, a5, a5, a5, a5", { stem: "down" });
+    const v32 = f.voice(n32, "6/8");
+    const f2 = fmt([v12, v22, v32], s12);
+    f.Beam(n32.slice(0, 3));
+    f.Beam(n32.slice(3, 6));
+    f.draw();
+    f.ops.push(["probe", "f1 loss", f1, ".lossHistory"], ["probe", "f2 loss", f2, ".lossHistory"]);
+    f.add(`formatter_multistaves_${name}_beamed`, `formatter_tests.js Multiple Staves - ${name}`);
+  }
+
+  // ------------------------------------------------------------------ rests_tests.js
+  // setupContext: a treble stave in 4/4 at (10, 30), drawn.
+  const restStave = (ops, width) =>
+    ops.push(["new", "stave", "Stave", 10, 30, width], ["call", "stave", "addTrebleGlyph"], ["call", "stave", "addTimeSignature", "4/4"], ...drawStave("stave"));
+  {
+    const ops = [];
+    restStave(ops, 700);
+    const n = staveNotes(ops, "n", ["wr", "hr", "4r", "8r", "16r", "32r", "64r"].map((d) => ({ keys: ["b/4"], stem_direction: 1, duration: d })));
+    n.forEach((x) => ops.push(["call", x, "addDotToAll"]));
+    ops.push(fad("stave", n));
+    add("rests_dotted", "rests_tests.js Rests - Dotted", ops, { width: 700, height: 150 });
+  }
+  const restCase = (name, source, structs, { beams = [], tuplets = [], tupletLocation, fadParams, tupletsFirst = true }) => {
+    const ops = [];
+    restStave(ops, 600);
+    const n = staveNotes(ops, "n", structs.map(([keys, dir, duration]) => ({ keys, stem_direction: dir, duration })));
+    beams.forEach(([a, b], i) => beamOps(ops, `beam${i}`, n.slice(a, b)));
+    tuplets.forEach(([a, b], i) => ops.push(["new", `tuplet${i}`, "Tuplet", n.slice(a, b).map(R)],
+      ["call", `tuplet${i}`, "setTupletLocation", K(`Tuplet.LOCATION_${tupletLocation}`)]));
+    ops.push(fad("stave", n, ...(fadParams ? [fadParams] : [])));
+    const drawBeams = () => beams.forEach((_, i) => ops.push(...drawStave(`beam${i}`)));
+    const drawTuplets = () => tuplets.forEach((_, i) => ops.push(...drawStave(`tuplet${i}`)));
+    if (tupletsFirst) { drawTuplets(); drawBeams(); } else { drawBeams(); drawTuplets(); }
+    ops.push(["probe", "n1.line", "n1", "getKeyLine", 0]);
+    add(name, source, ops, { width: 600, height: 160 });
+  };
+  const q = (k, dir, d) => [[k], dir, d];
+  restCase("rests_beams_up", "rests_tests.js Auto Align Rests - Beamed Notes Stems Up", [
+    q("e/5", 1, "8"), q("b/4", 1, "8r"), q("b/5", 1, "8"), q("c/5", 1, "8"), [["b/4", "d/5", "a/5"], 1, "8"], q("b/4", 1, "8r"), q("b/4", 1, "8r"),
+    q("c/4", 1, "8"), [["b/4", "d/5", "a/5"], 1, "8"], q("b/4", 1, "8"), q("b/4", 1, "8r"), q("c/4", 1, "8"),
+  ], { beams: [[0, 4], [4, 8], [8, 12]] });
+  restCase("rests_beams_down", "rests_tests.js Auto Align Rests - Beamed Notes Stems Down", [
+    q("a/5", -1, "8"), q("b/4", -1, "8r"), q("b/5", -1, "8"), q("c/5", -1, "8"), [["b/4", "d/5", "a/5"], -1, "8"], q("b/4", -1, "8r"),
+    q("b/4", -1, "8r"), q("e/4", -1, "8"), [["b/4", "d/5", "a/5"], -1, "8"], q("b/4", -1, "8"), q("b/4", -1, "8r"), q("e/4", -1, "8"),
+  ], { beams: [[0, 4], [4, 8], [8, 12]] });
+  restCase("rests_tuplets_up", "rests_tests.js Auto Align Rests - Tuplets Stems Up", [
+    q("b/4", 1, "4"), q("b/4", 1, "4"), q("a/5", 1, "4r"), q("a/5", 1, "4r"), q("g/5", 1, "4r"), q("b/5", 1, "4"), q("a/5", 1, "4"),
+    q("g/5", 1, "4r"), q("b/4", 1, "4"), q("a/5", 1, "4"), q("b/4", 1, "4r"), q("b/4", 1, "4r"),
+  ], { tuplets: [[0, 3], [3, 6], [6, 9], [9, 12]], tupletLocation: "TOP" });
+  restCase("rests_tuplets_down", "rests_tests.js Auto Align Rests - Tuplets Stems Down", [
+    q("a/5", -1, "8r"), q("g/5", -1, "8r"), q("b/4", -1, "8"), q("a/5", -1, "8r"), q("g/5", -1, "8"), q("b/5", -1, "8"), q("a/5", -1, "8"),
+    q("g/5", -1, "8r"), q("b/4", -1, "8"), q("a/5", -1, "8"), q("g/5", -1, "8r"), q("b/4", -1, "8r"),
+  ], { beams: [[0, 3], [3, 6], [6, 9], [9, 12]], tuplets: [[0, 3], [3, 6], [6, 9], [9, 12]], tupletLocation: "BOTTOM" });
+  const staveRests = [
+    q("b/4", -1, "4r"), q("b/4", -1, "4r"), q("f/4", -1, "4"), q("e/5", -1, "8"), q("b/4", -1, "8r"), q("a/5", -1, "8"), q("b/4", -1, "8r"),
+    q("b/4", -1, "8"), q("e/5", -1, "8"), q("a/5", 1, "4"), q("b/4", 1, "4r"), q("b/5", 1, "4"), q("d/5", -1, "4"), q("g/5", -1, "4"),
+    q("b/4", -1, "4r"), q("b/4", -1, "4r"),
+  ];
+  // The beam is created before the tuplet here.
+  restCase("rests_stave_default", "rests_tests.js Auto Align Rests - Single Voice (Default)", staveRests,
+    { beams: [[5, 9]], tuplets: [[9, 12]], tupletLocation: "TOP" });
+  restCase("rests_stave_align_all", "rests_tests.js Auto Align Rests - Single Voice (Align All)", staveRests,
+    { beams: [[5, 9]], tuplets: [[9, 12]], tupletLocation: "TOP", fadParams: { align_rests: true } });
+  {
+    const ops = [["new", "stave", "Stave", 50, 10, 500], ["call", "stave", "addClef", "treble"], ["call", "stave", "setContext", ctx],
+      ["call", "stave", "addTimeSignature", "4/4"], ["call", "stave", "draw"]];
+    const mk = (prefix, structs) => staveNotes(ops, prefix, structs).map((n) => {
+      ops.push(["call", n, "setStave", R("stave")]);
+      return n;
+    });
+    // newNote(...).setStave(stave) for each note in turn.
+    const a = [];
+    [{ keys: ["c/4", "e/4", "g/4"], duration: "4" }, { keys: ["b/4"], duration: "4r" }, { keys: ["c/4", "d/4", "a/4"], duration: "4" },
+      { keys: ["b/4"], duration: "4r" }].forEach((s, i) => a.push(...mk(`a${i}_`, [s])));
+    const b = [];
+    ["8", "8r", "8r", "8", "8", "8r", "8", "8"].forEach((d, i) =>
+      b.push(...mk(`b${i}_`, [{ keys: [d.endsWith("r") ? "b/4" : "e/3"], stem_direction: -1, duration: d }])));
+    ops.push(["new", "v1", "Voice", K("TIME4_4")], ["call", "v1", "addTickables", a.map(R)]);
+    ops.push(["new", "v2", "Voice", K("TIME4_4")], ["call", "v2", "addTickables", b.map(R)]);
+    ops.push(["new", "fmt", "Formatter"], ["call", "fmt", "joinVoices", [R("v1"), R("v2")]],
+      ["call", "fmt", "formatToStave", [R("v1"), R("v2")], R("stave"), { align_rests: true }]);
+    beamOps(ops, "beam1", b.slice(0, 4));
+    beamOps(ops, "beam2", b.slice(4, 8));
+    ops.push(["call", "v2", "draw", ctx], ["call", "v1", "draw", ctx], ...drawStave("beam1"), ...drawStave("beam2"));
+    ops.push(["probe", "a1.line", a[1], "getKeyLine", 0], ["probe", "b1.line", b[1], "getKeyLine", 0]);
+    add("rests_multi_voice", "rests_tests.js Auto Align Rests - Multi Voice", ops, { width: 600, height: 200 });
+  }
+
+  // ------------------------------------------------------------------ threevoice_tests.js
+  for (const [name, label, g1, g2, g3, fingerings] of [
+    ["1", "#1", ["e5/2, e5", "up"], ["(d4 a4 d#5)/8, b4, (d4 a4 c5), b4, (d4 a4 c5), b4, (d4 a4 c5), b4", "down"], ["b3/4, e3, f3, a3", "down"],
+      [[0, 0, "0", "left"], [1, 0, "0", "left"], [1, 1, "4", "left"]]],
+    ["2", "#2 Complex", ["(a4 e5)/16, e5, e5, e5, e5/8, e5, e5/2", "up"],
+      ["(d4 d#5)/16, (b4 c5), d5, e5, (d4 a4 c5)/8, b4, (d4 a4 c5), b4, (d4 a4 c5), b4", "down"], ["b3/8, b3, e3/4, f3, a3", "down"],
+      [[0, 0, "2", "left"], [0, 1, "0", "above"], [1, 0, "0", "left"], [1, 1, "4", "left"]]],
+    ["3", "#3", ["(g4 e5)/4, e5, (g4 e5)/2", "up"], ["c#5/4, b4/8, b4/8/r, a4/4., g4/8", "down"], ["c4/4, b3, a3, g3", "down"],
+      [[0, 0, "0", "left"], [0, 1, "0", "left"], [1, 0, "1", "left"], [2, 0, "3", "left"]]],
+  ]) {
+    const f = factory(600, 200);
+    const stave = f.Stave();
+    f.ops.push(["call", stave, "addTrebleGlyph"], ["call", stave, "addTimeSignature", "4/4"]);
+    const groups = [g1, g2, g3].map(([line, stem]) => f.notes(line, { stem }));
+    const voices = groups.map((g) => f.voice(g));
+    for (const [v, index, number, position] of fingerings) f.call(groups[v][0], "addModifier", index, R(f.Fingering({ number, position })));
+    [1, -1, -1].forEach((dir, i) => f.ops.push(["let", `beams${i}`, "VF.Beam", "applyAndGetBeams", R(voices[i]), dir]));
+    f.format(voices, stave);
+    f.draw();
+    for (let i = 0; i < 3; i++) f.drawBeams(`beams${i}`);
+    f.add(`threevoice_${name}`, `threevoice_tests.js Three Voices - ${label}`);
+  }
+  {
+    // Two voices, without the TextNote voice of the title.
+    const f = factory(900, 200);
+    let x = 10;
+    let k = 0;
+    for (const alignRests of [false, true]) {
+      const stave = f.Stave({ x, y: 50, width: 400 });
+      f.ops.push(["call", stave, "setBegBarType", 1]);
+      x += 400;
+      const voices = [
+        f.notes("b4/8/r, e5/16, b4/r, b4/8/r, e5/16, b4/r, b4/8/r, d5/16, b4/r, e5/4", { stem: "up" }),
+        f.notes('c5/16, c4, b4/r, d4, e4, f4, b4/r, g4, g4[stem="up"], a4[stem="up"], b4/r, b4[stem="up"], e4/4', { stem: "down" }),
+      ].map((n) => f.voice(n));
+      f.ops.push(["let", `beams${k++}`, "VF.Beam", "applyAndGetBeams", R(voices[0]), 1]);
+      f.ops.push(["let", `beams${k++}`, "VF.Beam", "applyAndGetBeams", R(voices[1]), -1]);
+      f.format(voices, stave, { align_rests: alignRests });
+    }
+    f.draw();
+    for (let i = 0; i < k; i++) f.drawBeams(`beams${i}`);
+    f.add("threevoice_auto_rest_two_voices", "threevoice_tests.js Auto Adjust Rest Positions - Two Voices (no TextNote voice)");
+  }
+  for (const [name, label, time, lines] of [
+    ["1", "#1", "8/4", [["b4/4/r, e5, e5/r, e5/r, e5, e5, e5, e5/r", "up"], ["b4/4/r, b4/r, b4/r, b4, b4/r, b4/r, b4, b4", "down"],
+      ["e4/4/r, e4/r, f4, b4/r, g4, c4, e4/r, c4", "down"]]],
+    ["2", "#2", "2/4", [["b4/16/r, e5, e5/r, e5/r, e5, e5, e5, e5/r"], ["b4/16/r, b4/r, b4/r, b4, b4/r, b4/r, b4, b4"],
+      ["e4/16/r, e4/r, f4, b4/r, g4, c4, e4/r, c4"]]],
+  ]) {
+    const f = factory(850, 200);
+    let x = 10;
+    for (const alignRests of [false, true]) {
+      const stave = f.Stave({ x, y: 50, width: 400 });
+      f.ops.push(["call", stave, "setBegBarType", 1]);
+      const voices = lines.map(([line, stem]) => f.voice(f.notes(line, stem ? { stem } : {}), time));
+      f.format(voices, stave, { align_rests: alignRests });
+      x += 400;
+    }
+    f.draw();
+    f.add(`threevoice_auto_rest_three_voices_${name}`, `threevoice_tests.js Auto Adjust Rest Positions - Three Voices ${label} (no TextNote voice)`);
+  }
+
+  // ------------------------------------------------------------------ percussion_tests.js
+  const percussion = (name, label, setup) => {
+    const f = factory(500, 200);
+    const stave = f.Stave();
+    f.ops.push(["call", stave, "addClef", "percussion"]);
+    setup(f);
+    f.format(f.voices.slice(), stave);
+    f.draw();
+    f.add(`percussion_${name}`, `percussion_tests.js Percussion ${label}`);
+  };
+  // `vf.Voice().addTickables([...])`: the voice is created before its notes.
+  const voiceFirst = (f, make) => {
+    const v = f.Voice();
+    const notes = make();
+    f.ops.push(["call", v, "addTickables", notes.map(R)]);
+    return notes;
+  };
+  const sn = (f, keys, duration, stem_direction) =>
+    f.StaveNote(stem_direction === undefined ? { keys, duration } : { keys, duration, stem_direction });
+  percussion("basic0", "Basic0", (f) => {
+    const a = voiceFirst(f, () => [...Array(8)].map(() => sn(f, ["g/5/x2"], "8")));
+    const b = voiceFirst(f, () => [sn(f, ["f/4"], "8", -1), sn(f, ["f/4"], "8", -1), sn(f, ["d/4/x2", "c/5"], "4", -1), sn(f, ["f/4"], "8", -1),
+      sn(f, ["f/4"], "8", -1), sn(f, ["d/4/x2", "c/5"], "4", -1)]);
+    f.Beam(a);
+    f.Beam(b.slice(0, 2));
+    f.Beam(b.slice(3, 6));
+  });
+  percussion("basic1", "Basic1", (f) => {
+    voiceFirst(f, () => [...Array(4)].map(() => sn(f, ["f/5/x2"], "4")));
+    voiceFirst(f, () => [sn(f, ["f/4"], "4", -1), sn(f, ["d/4/x2", "c/5"], "4", -1), sn(f, ["f/4"], "4", -1), sn(f, ["d/4/x2", "c/5"], "4", -1)]);
+  });
+  percussion("basic2", "Basic2", (f) => {
+    const a = voiceFirst(f, () => [sn(f, ["a/5/x3"], "8"), ...[...Array(7)].map(() => sn(f, ["g/5/x2"], "8"))]);
+    f.Beam(a.slice(1, 8));
+    const b = voiceFirst(f, () => {
+      const notes = [sn(f, ["f/4"], "8", -1), sn(f, ["f/4"], "8", -1), sn(f, ["d/4/x2", "c/5"], "4", -1), sn(f, ["f/4"], "4", -1)];
+      const dotted = sn(f, ["d/4/x2", "c/5"], "8d", -1);
+      f.ops.push(["call", dotted, "addDotToAll"]);
+      return [...notes, dotted, sn(f, ["c/5"], "16", -1)];
+    });
+    f.Beam(b.slice(0, 2));
+    f.Beam(b.slice(4, 6));
+  });
+  percussion("snare0", "Snare0", (f) => {
+    voiceFirst(f, () => ["L", "R", "L", "L"].map((text, i) => {
+      const n = sn(f, ["c/5"], "4", -1);
+      if (i === 0) f.call(n, "addArticulation", 0, R(f.Articulation({ type: "a>" })));
+      return f.call(n, "addModifier", 0, R(f.Annotation({ text })));
+    }));
+  });
+  percussion("snare1", "Snare1", (f) => {
+    voiceFirst(f, () => [["g/5/x2", "ah"], ["g/5/x2", null], ["g/5/x2", "ah"], ["a/5/x3", "a,"]].map(([key, type]) => {
+      const n = sn(f, [key], "4", -1);
+      if (type) f.call(n, "addArticulation", 0, R(f.Articulation({ type })));
+      return n;
+    }));
+  });
+
+  // ------------------------------------------------------------------ notesubgroup_tests.js
+  {
+    // Multi Staff with the beams, without the TimeSigNotes. Factory ClefNotes go on the last stave.
+    const f = factory(550, 400);
+    const s1 = f.Stave({ x: 15, y: 30, width: 500 });
+    f.ops.push(["call", s1, "setClef", "treble"]);
+    const n1 = [{ keys: ["f/5"], stem_direction: 1, duration: "4" }, { keys: ["d/4"], stem_direction: 1, duration: "4", clef: "bass" },
+      { keys: ["c/5"], stem_direction: 1, duration: "4", clef: "alto" }, { keys: ["c/5"], stem_direction: 1, duration: "4", clef: "soprano" }]
+      .map((s) => f.StaveNote(s));
+    const n2 = [{ keys: ["c/4"], stem_direction: -1, duration: "4" }, { keys: ["c/3"], stem_direction: -1, duration: "4", clef: "bass" },
+      { keys: ["d/4"], stem_direction: -1, duration: "4", clef: "alto" }, { keys: ["f/4"], stem_direction: -1, duration: "4", clef: "soprano" }]
+      .map((s) => f.StaveNote(s));
+    const s2 = f.Stave({ x: 15, y: 150, width: 500 });
+    f.ops.push(["call", s2, "setClef", "bass"]);
+    const n3 = [["e/3", -1, "bass"], ["g/4", 1, "treble"], ["d/4", 1, "treble"], ["f/4", 1, "treble"], ["c/4", 1, "treble"], ["g/3", -1, "bass"],
+      ["d/3", -1, "bass"], ["f/3", -1, "bass"]].map(([k, stem_direction, clef]) => f.StaveNote({ keys: [k], duration: "8", stem_direction, clef }));
+    for (const t of ["brace", "singleLeft", "singleRight"]) f.StaveConnector(s1, s2, t);
+    const acc = (n, type) => f.call(n, "addModifier", 0, R(f.Accidental({ type })));
+    const sub = (n, type) => {
+      const c = f.fresh("clef");
+      f.ops.push(["new", c, "ClefNote", type, "small", helpers.U], ["call", c, "setStave", R(s2)]);
+      const g = f.fresh("sub");
+      f.ops.push(["new", g, "NoteSubGroup", [R(c)]]);
+      f.call(n, "addModifier", 0, R(g));
+    };
+    f.Beam(n3.slice(1, 4));
+    f.Beam(n3.slice(5));
+    acc(n1[1], "#");
+    sub(n1[1], "bass");
+    sub(n2[2], "alto");
+    sub(n1[3], "soprano");
+    sub(n3[1], "treble");
+    sub(n3[5], "bass");
+    acc(n3[0], "#"); acc(n3[3], "b"); acc(n3[5], "#"); acc(n1[2], "b"); acc(n2[3], "#");
+    const voices = [n1, n2, n3].map((n) => f.voice(n));
+    f.format(voices, s1, undefined, [[voices[0], voices[1]], [voices[2]]]);
+    f.draw();
+    f.add("notesubgroup_multistaff_beamed", "notesubgroup_tests.js drawMultiStaff (no TimeSigNotes)");
+  }
+
+  // ------------------------------------------------------------------ style_tests.js
+  {
+    // Basic Style, with a GhostNote in place of the TextDynamics (not ported).
+    const f = factory(600, 150);
+    const stave = f.Stave({ x: 25, y: 20, width: 500 });
+    f.ops.push(["new", "keySig", "KeySignature", "D"], ["call", "keySig", "addToStave", R(stave)], ["call", "keySig", "setStyle", FS("blue")]);
+    f.ops.push(["call", stave, "addTimeSignature", "4/4"]);
+    f.ops.push(["let", "timeSigs", stave, "getModifiers", K("StaveModifier.Position.BEGIN"), K("TimeSignature.CATEGORY")]);
+    f.ops.push(["each", "timeSigs", "setStyle", FS("brown")]);
+    const chord = () => {
+      const n = f.StaveNote({ keys: ["c/4", "e/4", "a/4"], stem_direction: 1, duration: "4" });
+      f.call(n, "addAccidental", 0, R(f.Accidental({ type: "b" })));
+      return f.call(n, "addAccidental", 1, R(f.Accidental({ type: "#" })));
+    };
+    const notes = [chord(), chord(), f.StaveNote({ keys: ["e/4"], stem_direction: 1, duration: "4" }),
+      f.StaveNote({ keys: ["f/4"], stem_direction: 1, duration: "8" }), f.GhostNote({ duration: "16" })];
+    const ghost = f.GhostNote({ duration: "16" });
+    f.ops.push(["new", "ga", "Annotation", "GhostNote green text"], ["call", "ga", "setStyle", FS("green")], ["call", ghost, "addModifier", R("ga")]);
+    notes.push(ghost);
+    f.ops.push(["call", notes[0], "setKeyStyle", 0, FS("red")], ["call", notes[1], "setKeyStyle", 0, FS("red")]);
+    f.ops.push(["let", "mods1", notes[1], "getModifiers"], ["let", "mod10", "mods1", ".0"], ["call", "mod10", "setStyle", FS("green")]);
+    f.ops.push(["new", "art", "Articulation", "a."], ["call", "art", "setPosition", 4], ["call", "art", "setStyle", FS("green")],
+      ["call", notes[0], "addArticulation", 0, R("art")]);
+    f.ops.push(["new", "orn", "Ornament", "mordent"], ["call", "orn", "setStyle", FS("lightgreen")], ["call", notes[0], "addModifier", 0, R("orn")]);
+    f.ops.push(["new", "ann", "Annotation", "blue"], ["call", "ann", "setStyle", FS("blue")], ["call", notes[1], "addModifier", 0, R("ann")]);
+    f.ops.push(["new", "clef", "ClefNote", "treble", "small", helpers.U], ["call", "clef", "setStave", R(stave)], ["call", "clef", "setStyle", FS("blue")],
+      ["new", "sub", "NoteSubGroup", [R("clef")]], ["call", notes[1], "addModifier", 0, R("sub")]);
+    const v = f.Voice();
+    f.ops.push(["call", v, "addTickables", notes.map(R)]);
+    f.format([v], stave);
+    f.draw();
+    f.add("style_basic", "style_tests.js Basic Style (a GhostNote for the TextDynamics)");
+  }
+
+  // ------------------------------------------------------------------ Factory API tests
+  {
+    const f = factory(700, 240);
+    f.Stave({ x: 10, y: 10, width: 550 });
+    const note = (keys, duration, accs) => {
+      const n = f.StaveNote({ keys, duration });
+      accs.forEach((a, i) => {
+        const [type, cautionary] = Array.isArray(a) ? a : [a, false];
+        const m = f.Accidental({ type });
+        if (cautionary) f.ops.push(["call", m, "setAsCautionary"]);
+        f.call(n, "addAccidental", i, R(m));
+      });
+      return n;
+    };
+    const notes = [
+      note(["c/4", "e/4", "a/4"], "w", ["b", "#"]),
+      note(["d/4", "e/4", "f/4", "a/4", "c/5", "e/5", "g/5"], "h", ["##", "n", "bb", "b", "#", "n", "bb"]),
+      note(["f/4", "g/4", "a/4", "b/4", "c/5", "e/5", "g/5"], "16", ["n", "#", "#", "b", "bb", "##", "#"]),
+      note(["a/3", "c/4", "e/4", "b/4", "d/5", "g/5"], "w", ["#", ["##", true], ["#", true], "b", ["bb", true], ["b", true]]),
+    ];
+    f.ops.push(["call", "VF.Formatter", "SimpleFormat", notes.map(R)]);
+    f.draw();
+    // Factory.draw renders the queued notes no voice drew.
+    for (const n of notes) f.ops.push(["call", n, "setContext", ctx], ["call", n, "draw"]);
+    f.add("accidental_factory_api", "accidental_tests.js Factory API");
+  }
+  {
+    const f = factory(900, 200);
+    const stave = f.Stave({ x: 300, y: 40, width: 300 });
+    f.ops.push(["call", stave, "setText", "Violin", K("Modifier.Position.LEFT"), { shift_y: -10 }]);
+    f.ops.push(["call", stave, "setText", "2nd line", K("Modifier.Position.LEFT"), { shift_y: 10 }]);
+    f.draw();
+    f.add("stave_factory_api", "stave_tests.js Factory API");
+  }
+
+  // ------------------------------------------------------------------ stave_tests.js with the notes
+  // (vexflow-cases.mjs has these tests' staves alone.)
+  let bar = 0;
+  // A stave with `calls`, drawn, then FormatAndDraw of `structs` (beamed in `beams` ranges).
+  const barWithNotes = (ops, staveArgs, calls, structs, { beams = [], accidentals = [] } = {}) => {
+    const s = `bar${bar++}`;
+    ops.push(["new", s, "Stave", ...staveArgs], ...calls.map(([m, ...a]) => ["call", s, m, ...a]), ...drawStave(s));
+    const n = staveNotes(ops, `${s}n`, structs);
+    for (const [i, type] of accidentals) ops.push(["call", n[i], "addAccidental", 0, NEW("Accidental", type)]);
+    beams.forEach(([a, b], i) => beamOps(ops, `${s}b${i}`, n.slice(a, b)));
+    ops.push(fad(s, n));
+    beams.forEach((_, i) => ops.push(...drawStave(`${s}b${i}`)));
+    return s;
+  };
+  const BAR = (t) => K(`Barline.type.${t}`);
+  const fourQ = () => [{ keys: ["c/4"], duration: "q" }, { keys: ["d/4"], duration: "q" }, { keys: ["b/4"], duration: "qr" },
+    { keys: ["c/4", "e/4", "g/4"], duration: "q" }];
+  const eights = (keys) => keys.map((k) => ({ keys: [k], duration: "8" }));
+  {
+    const ops = [];
+    barWithNotes(ops, [10, 50, 200], [["setBegBarType", BAR("REPEAT_BEGIN")], ["setEndBarType", BAR("DOUBLE")], ["setSection", "A", 0],
+      ["addClef", "treble"]], fourQ());
+    barWithNotes(ops, [210, 50, 300], [["setSection", "B", 0], ["setEndBarType", BAR("END")]],
+      eights(["c/4", "d/4", "g/4", "e/4", "c/4", "d/4", "g/4", "e/4"]), { beams: [[0, 4], [4, 8]] });
+    add("stave_multiple_measures_notes", "stave_tests.js Multiple Stave Barline Test", ops, { width: 550, height: 200 });
+  }
+  {
+    const ops = [];
+    const b1 = barWithNotes(ops, [10, 0, 250], [["setBegBarType", BAR("REPEAT_BEGIN")], ["setEndBarType", BAR("REPEAT_END")],
+      ["addClef", "treble"], ["addKeySignature", "A"]], fourQ());
+    barWithNotes(ops, [260, 0, 250], [["setBegBarType", BAR("REPEAT_BEGIN")], ["setEndBarType", BAR("REPEAT_END")]],
+      eights(["c/4", "d/4", "g/4", "e/4", "c/4", "d/4", "g/4", "e/4"]), { beams: [[0, 4], [4, 8]], accidentals: [[4, "#"], [5, "#"], [7, "b"]] });
+    barWithNotes(ops, [510, 0, 50], [], [{ keys: ["d/5"], duration: "wr" }]);
+    // 250 - staveBar1.getModifierXShift() (80.51184, probed).
+    ops.push(["probe", "bar1.xShift", b1, "getModifierXShift"]);
+    barWithNotes(ops, [560, 0, 250 - 80.51184], [["setBegBarType", BAR("REPEAT_BEGIN")], ["setEndBarType", BAR("REPEAT_END")]], fourQ());
+    add("stave_repeats_notes", "stave_tests.js Multiple Stave Repeats Test", ops, { width: 750, height: 120 });
+  }
+  {
+    const ops = [];
+    const staveWidth = 230;
+    let x = 10;
+    let y = 0;
+    const drawAStave = (width, beg, end) => {
+      const calls = [];
+      if (beg.barLine) calls.push(["setBegBarType", BAR(beg.barLine)]);
+      if (beg.clef) calls.push(["addClef", beg.clef]);
+      if (beg.keySig) calls.push(["addKeySignature", beg.keySig]);
+      if (end.barLine) calls.push(["setEndBarType", BAR(end.barLine)]);
+      if (end.clef) calls.push(["addEndClef", end.clef]);
+      if (end.keySig) calls.push(["setEndKeySignature", end.keySig]);
+      if (end.timeSig) calls.push(["setEndTimeSignature", end.timeSig]);
+      barWithNotes(ops, [x, y, width - 10], calls, fourQ());
+    };
+    for (const endBar of ["SINGLE", "DOUBLE", "REPEAT_END", "REPEAT_BOTH"]) {
+      x = 10;
+      drawAStave(staveWidth + 50, { barLine: "REPEAT_BEGIN", clef: "treble", keySig: "A" }, { barLine: endBar, clef: "bass" });
+      x += staveWidth + 50;
+      for (const end of [{ keySig: "E" }, { timeSig: "2/4" }]) {
+        drawAStave(staveWidth, { barLine: "REPEAT_BEGIN" }, { barLine: endBar, ...end });
+        x += staveWidth;
+      }
+      x = 10;
+      y += 80;
+      for (const end of [{ clef: "bass", timeSig: "2/4" }, { clef: "treble", keySig: "Ab" }, { clef: "bass", keySig: "Ab", timeSig: "2/4" }]) {
+        drawAStave(staveWidth, { barLine: "REPEAT_BEGIN" }, { barLine: endBar, ...end });
+        x += staveWidth;
+      }
+      y += 90;
+    }
+    add("stave_end_modifiers_notes", "stave_tests.js Stave End Modifiers Test", ops, { width: 800, height: 700 });
+  }
+  {
+    const ops = [];
+    const REP = (t) => K(`Repetition.type.${t}`);
+    const VOLTA = (t) => K(`Volta.type.${t}`);
+    const measures = [
+      [[10, 50, 125], [["setBegBarType", BAR("REPEAT_BEGIN")], ["setRepetitionTypeLeft", REP("SEGNO_LEFT"), -18], ["addClef", "treble"],
+        ["addKeySignature", "A"], ["setMeasure", 1], ["setSection", "A", 0]], "c/4"],
+      [[135, 50, 60], [["setRepetitionTypeRight", REP("CODA_RIGHT"), 0], ["setMeasure", 2]], "d/4"],
+      [[195, 50, 60], [["setVoltaType", VOLTA("BEGIN"), "1.", -5], ["setMeasure", 3]], "e/4"],
+      [[255, 50, 60], [["setVoltaType", VOLTA("MID"), "", -5], ["setMeasure", 4]], "f/4"],
+      [[315, 50, 60], [["setEndBarType", BAR("REPEAT_END")], ["setVoltaType", VOLTA("END"), "", -5], ["setMeasure", 5]], "g/4"],
+      [[375, 50, 60], [["setVoltaType", VOLTA("BEGIN_END"), "2.", -5], ["setEndBarType", BAR("DOUBLE")], ["setMeasure", 6]], "a/4"],
+      [[435, 50, 60], [["setMeasure", 7], ["setSection", "B", 0]], "b/4"],
+      [[495, 50, 60], [["setEndBarType", BAR("DOUBLE")], ["setRepetitionTypeRight", REP("DS_AL_CODA"), 25], ["setMeasure", 8]], "c/5"],
+      [[575, 50, 125], [["setEndBarType", BAR("END")], ["setRepetitionTypeLeft", REP("CODA_LEFT"), 25], ["addClef", "treble"],
+        ["addKeySignature", "A"], ["setMeasure", 9]], "d/5"],
+    ];
+    for (const [args, calls, key] of measures) barWithNotes(ops, args, calls, [{ keys: [key], duration: "w" }]);
+    add("stave_volta_notes", "stave_tests.js Multiple Staves Volta Test", ops, { width: 725, height: 200 });
+  }
+  {
+    const ops = [];
+    let x = 0;
+    let y = 50;
+    const tempoBar = (width, tempo, tempoY, structs) => {
+      barWithNotes(ops, [10 + x, y, width], [...(x === 0 ? [["addClef", "treble"]] : []), ["setTempo", tempo, tempoY]],
+        structs ?? ["c/4", "d/4", "b/4", "c/4"].map((k) => ({ keys: [k], duration: "q" })));
+      x += width;
+    };
+    tempoBar(120, { duration: "q", dots: 1, bpm: 80 }, 0);
+    tempoBar(100, { duration: "8", dots: 2, bpm: 90 }, 0);
+    tempoBar(100, { duration: "16", dots: 1, bpm: 96 }, 0);
+    tempoBar(100, { duration: "32", bpm: 70 }, 0);
+    tempoBar(250, { name: "Andante", note: "8", bpm: 120 }, -20, eights(["c/4", "d/4", "g/4", "e/5", "c/4", "d/4", "g/4", "e/4"]));
+    x = 0;
+    y += 150;
+    tempoBar(120, { duration: "w", bpm: 80 }, 0);
+    tempoBar(100, { duration: "h", bpm: 90 }, 0);
+    tempoBar(100, { duration: "q", bpm: 96 }, 0);
+    tempoBar(100, { duration: "8", bpm: 70 }, 0);
+    tempoBar(250, { name: "Andante grazioso" }, 0, eights(["c/4", "d/4", "g/4", "e/4", "c/4", "d/4", "g/4", "e/4"]));
+    add("stave_tempo_notes", "stave_tests.js Tempo Test", ops, { width: 725, height: 350 });
+  }
 }
