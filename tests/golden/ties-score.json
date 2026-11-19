@@ -1,0 +1,792 @@
+{
+ "osmdVersion": "1.9.7-release",
+ "width": 1200,
+ "walk": [
+  {
+   "step": 0,
+   "measure": 0,
+   "enrolled": {
+    "s": "0/1",
+    "real": 0
+   },
+   "source": {
+    "s": "0/1",
+    "real": 0
+   },
+   "notes": [
+    {
+     "halfTone": 63,
+     "pitch": "Eb2",
+     "rest": false,
+     "length": {
+      "s": "1/4",
+      "real": 0.25
+     },
+     "tie": null,
+     "slurs": [
+      "start"
+     ],
+     "grace": false,
+     "ornament": null,
+     "staff": 0,
+     "voice": 1,
+     "timestamp": {
+      "s": "0/1",
+      "real": 0
+     }
+    },
+    {
+     "halfTone": 0,
+     "pitch": null,
+     "rest": true,
+     "length": {
+      "s": "1/4",
+      "real": 0.25
+     },
+     "tie": null,
+     "slurs": [],
+     "grace": false,
+     "ornament": null,
+     "staff": 1,
+     "voice": 2,
+     "timestamp": {
+      "s": "0/1",
+      "real": 0
+     }
+    }
+   ]
+  },
+  {
+   "step": 1,
+   "measure": 0,
+   "enrolled": {
+    "s": "1/4",
+    "real": 0.25
+   },
+   "source": {
+    "s": "1/4",
+    "real": 0.25
+   },
+   "notes": [
+    {
+     "halfTone": 63,
+     "pitch": "Eb2",
+     "rest": false,
+     "length": {
+      "s": "1/4",
+      "real": 0.25
+     },
+     "tie": null,
+     "slurs": [
+      "end"
+     ],
+     "grace": false,
+     "ornament": null,
+     "staff": 0,
+     "voice": 1,
+     "timestamp": {
+      "s": "1/4",
+      "real": 0.25
+     }
+    },
+    {
+     "halfTone": 38,
+     "pitch": "D0",
+     "rest": false,
+     "length": {
+      "s": "1/4",
+      "real": 0.25
+     },
+     "tie": null,
+     "slurs": [],
+     "grace": false,
+     "ornament": null,
+     "staff": 1,
+     "voice": 2,
+     "timestamp": {
+      "s": "1/4",
+      "real": 0.25
+     }
+    }
+   ]
+  },
+  {
+   "step": 2,
+   "measure": 0,
+   "enrolled": {
+    "s": "1/2",
+    "real": 0.5
+   },
+   "source": {
+    "s": "1/2",
+    "real": 0.5
+   },
+   "notes": [
+    {
+     "halfTone": 60,
+     "pitch": "C2",
+     "rest": false,
+     "length": {
+      "s": "1/4",
+      "real": 0.25
+     },
+     "tie": null,
+     "slurs": [],
+     "grace": false,
+     "ornament": null,
+     "staff": 0,
+     "voice": 1,
+     "timestamp": {
+      "s": "1/2",
+      "real": 0.5
+     }
+    },
+    {
+     "halfTone": 0,
+     "pitch": null,
+     "rest": true,
+     "length": {
+      "s": "1/4",
+      "real": 0.25
+     },
+     "tie": null,
+     "slurs": [],
+     "grace": false,
+     "ornament": null,
+     "staff": 1,
+     "voice": 2,
+     "timestamp": {
+      "s": "1/2",
+      "real": 0.5
+     }
+    }
+   ]
+  },
+  {
+   "step": 3,
+   "measure": 0,
+   "enrolled": {
+    "s": "3/4",
+    "real": 0.75
+   },
+   "source": {
+    "s": "3/4",
+    "real": 0.75
+   },
+   "notes": [
+    {
+     "halfTone": 60,
+     "pitch": "C2",
+     "rest": false,
+     "length": {
+      "s": "1/4",
+      "real": 0.25
+     },
+     "tie": null,
+     "slurs": [],
+     "grace": false,
+     "ornament": null,
+     "staff": 0,
+     "voice": 1,
+     "timestamp": {
+      "s": "3/4",
+      "real": 0.75
+     }
+    },
+    {
+     "halfTone": 0,
+     "pitch": null,
+     "rest": true,
+     "length": {
+      "s": "1/4",
+      "real": 0.25
+     },
+     "tie": null,
+     "slurs": [],
+     "grace": false,
+     "ornament": null,
+     "staff": 1,
+     "voice": 2,
+     "timestamp": {
+      "s": "3/4",
+      "real": 0.75
+     }
+    }
+   ]
+  },
+  {
+   "step": 4,
+   "measure": 1,
+   "enrolled": {
+    "s": "1 0/1",
+    "real": 1
+   },
+   "source": {
+    "s": "1 0/1",
+    "real": 1
+   },
+   "notes": [
+    {
+     "halfTone": 63,
+     "pitch": "Eb2",
+     "rest": false,
+     "length": {
+      "s": "1/4",
+      "real": 0.25
+     },
+     "tie": null,
+     "slurs": [
+      "start"
+     ],
+     "grace": false,
+     "ornament": null,
+     "staff": 0,
+     "voice": 1,
+     "timestamp": {
+      "s": "0/1",
+      "real": 0
+     }
+    }
+   ]
+  },
+  {
+   "step": 5,
+   "measure": 1,
+   "enrolled": {
+    "s": "1 1/4",
+    "real": 1.25
+   },
+   "source": {
+    "s": "1 1/4",
+    "real": 1.25
+   },
+   "notes": [
+    {
+     "halfTone": 65,
+     "pitch": "F2",
+     "rest": false,
+     "length": {
+      "s": "1/4",
+      "real": 0.25
+     },
+     "tie": null,
+     "slurs": [],
+     "grace": false,
+     "ornament": null,
+     "staff": 0,
+     "voice": 1,
+     "timestamp": {
+      "s": "1/4",
+      "real": 0.25
+     }
+    }
+   ]
+  },
+  {
+   "step": 6,
+   "measure": 1,
+   "enrolled": {
+    "s": "1 1/2",
+    "real": 1.5
+   },
+   "source": {
+    "s": "1 1/2",
+    "real": 1.5
+   },
+   "notes": [
+    {
+     "halfTone": 63,
+     "pitch": "Eb2",
+     "rest": false,
+     "length": {
+      "s": "1/4",
+      "real": 0.25
+     },
+     "tie": null,
+     "slurs": [
+      "end"
+     ],
+     "grace": false,
+     "ornament": null,
+     "staff": 0,
+     "voice": 1,
+     "timestamp": {
+      "s": "1/2",
+      "real": 0.5
+     }
+    }
+   ]
+  },
+  {
+   "step": 7,
+   "measure": 1,
+   "enrolled": {
+    "s": "1 3/4",
+    "real": 1.75
+   },
+   "source": {
+    "s": "1 3/4",
+    "real": 1.75
+   },
+   "notes": [
+    {
+     "halfTone": 60,
+     "pitch": "C2",
+     "rest": false,
+     "length": {
+      "s": "1/4",
+      "real": 0.25
+     },
+     "tie": null,
+     "slurs": [],
+     "grace": false,
+     "ornament": null,
+     "staff": 0,
+     "voice": 1,
+     "timestamp": {
+      "s": "3/4",
+      "real": 0.75
+     }
+    }
+   ]
+  }
+ ],
+ "pages": [
+  {
+   "box": {
+    "x": 0,
+    "y": 0,
+    "l": 0,
+    "r": 120,
+    "t": 5,
+    "b": 29.8
+   },
+   "systems": [
+    {
+     "box": {
+      "x": 5,
+      "y": 16.3,
+      "l": 0,
+      "r": 49.5994,
+      "t": -1.3,
+      "b": 13.5
+     },
+     "staffLines": [
+      {
+       "box": {
+        "x": 11.5557,
+        "y": 16.3,
+        "l": 0,
+        "r": 43.0438,
+        "t": -0.5,
+        "b": 5
+       },
+       "measures": [
+        {
+         "number": 1,
+         "box": {
+          "x": 11.5557,
+          "y": 16.3,
+          "l": 0,
+          "r": 27.3871,
+          "t": 0,
+          "b": 5
+         },
+         "staffEntries": [
+          {
+           "timestamp": {
+            "s": "0/1",
+            "real": 0
+           },
+           "box": {
+            "x": 22.837,
+            "y": 16.3,
+            "l": -0.6009,
+            "r": 1.2018,
+            "t": 0,
+            "b": 4
+           },
+           "notes": [
+            {
+             "halfTone": 63,
+             "rest": false,
+             "box": {
+              "x": 22.837,
+              "y": 16.8,
+              "l": 0,
+              "r": 0,
+              "t": 0,
+              "b": 0
+             }
+            }
+           ]
+          },
+          {
+           "timestamp": {
+            "s": "1/4",
+            "real": 0.25
+           },
+           "box": {
+            "x": 27.0637,
+            "y": 16.3,
+            "l": -0.6009,
+            "r": 1.2018,
+            "t": 0,
+            "b": 4
+           },
+           "notes": [
+            {
+             "halfTone": 63,
+             "rest": false,
+             "box": {
+              "x": 27.0637,
+              "y": 16.8,
+              "l": 0,
+              "r": 0,
+              "t": 0,
+              "b": 0
+             }
+            }
+           ]
+          },
+          {
+           "timestamp": {
+            "s": "1/2",
+            "real": 0.5
+           },
+           "box": {
+            "x": 31.2903,
+            "y": 16.3,
+            "l": -0.6009,
+            "r": 1.2018,
+            "t": 1,
+            "b": 5
+           },
+           "notes": [
+            {
+             "halfTone": 60,
+             "rest": false,
+             "box": {
+              "x": 31.2903,
+              "y": 17.8,
+              "l": 0,
+              "r": 0,
+              "t": 0,
+              "b": 0
+             }
+            }
+           ]
+          },
+          {
+           "timestamp": {
+            "s": "3/4",
+            "real": 0.75
+           },
+           "box": {
+            "x": 35.517,
+            "y": 16.3,
+            "l": -0.6009,
+            "r": 1.2018,
+            "t": 1,
+            "b": 5
+           },
+           "notes": [
+            {
+             "halfTone": 60,
+             "rest": false,
+             "box": {
+              "x": 35.517,
+              "y": 17.8,
+              "l": 0,
+              "r": 0,
+              "t": 0,
+              "b": 0
+             }
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "number": 2,
+         "box": {
+          "x": 38.9428,
+          "y": 16.3,
+          "l": 0,
+          "r": 15.6567,
+          "t": -0.5,
+          "b": 5
+         },
+         "staffEntries": [
+          {
+           "timestamp": {
+            "s": "0/1",
+            "real": 0
+           },
+           "box": {
+            "x": 41.2437,
+            "y": 16.3,
+            "l": -0.6009,
+            "r": 1.2018,
+            "t": 0,
+            "b": 4
+           },
+           "notes": [
+            {
+             "halfTone": 63,
+             "rest": false,
+             "box": {
+              "x": 41.2437,
+              "y": 16.8,
+              "l": 0,
+              "r": 0,
+              "t": 0,
+              "b": 0
+             }
+            }
+           ]
+          },
+          {
+           "timestamp": {
+            "s": "1/4",
+            "real": 0.25
+           },
+           "box": {
+            "x": 44.7828,
+            "y": 16.3,
+            "l": -0.6009,
+            "r": 1.2018,
+            "t": -0.5,
+            "b": 3.5
+           },
+           "notes": [
+            {
+             "halfTone": 65,
+             "rest": false,
+             "box": {
+              "x": 44.7828,
+              "y": 16.3,
+              "l": 0,
+              "r": 0,
+              "t": 0,
+              "b": 0
+             }
+            }
+           ]
+          },
+          {
+           "timestamp": {
+            "s": "1/2",
+            "real": 0.5
+           },
+           "box": {
+            "x": 48.322,
+            "y": 16.3,
+            "l": -0.6009,
+            "r": 1.2018,
+            "t": 0,
+            "b": 4
+           },
+           "notes": [
+            {
+             "halfTone": 63,
+             "rest": false,
+             "box": {
+              "x": 48.322,
+              "y": 16.8,
+              "l": 0,
+              "r": 0,
+              "t": 0,
+              "b": 0
+             }
+            }
+           ]
+          },
+          {
+           "timestamp": {
+            "s": "3/4",
+            "real": 0.75
+           },
+           "box": {
+            "x": 51.8612,
+            "y": 16.3,
+            "l": -0.6009,
+            "r": 1.2018,
+            "t": 1,
+            "b": 5
+           },
+           "notes": [
+            {
+             "halfTone": 60,
+             "rest": false,
+             "box": {
+              "x": 51.8612,
+              "y": 17.8,
+              "l": 0,
+              "r": 0,
+              "t": 0,
+              "b": 0
+             }
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "box": {
+        "x": 11.5557,
+        "y": 24.3,
+        "l": 0,
+        "r": 43.0438,
+        "t": 0,
+        "b": 5.5
+       },
+       "measures": [
+        {
+         "number": 1,
+         "box": {
+          "x": 11.5557,
+          "y": 24.3,
+          "l": 0,
+          "r": 27.3871,
+          "t": 0.5,
+          "b": 5.5
+         },
+         "staffEntries": [
+          {
+           "timestamp": {
+            "s": "0/1",
+            "real": 0
+           },
+           "box": {
+            "x": 22.6573,
+            "y": 24.3,
+            "l": -0.4212,
+            "r": 0.8424,
+            "t": 0.5,
+            "b": 3.5
+           },
+           "notes": [
+            {
+             "halfTone": 0,
+             "rest": true,
+             "box": {
+              "x": 22.6573,
+              "y": 24.8,
+              "l": 0,
+              "r": 0,
+              "t": 0,
+              "b": 0
+             }
+            }
+           ]
+          },
+          {
+           "timestamp": {
+            "s": "1/4",
+            "real": 0.25
+           },
+           "box": {
+            "x": 27.0637,
+            "y": 24.3,
+            "l": -0.6009,
+            "r": 1.2018,
+            "t": 1.5,
+            "b": 5.5
+           },
+           "notes": [
+            {
+             "halfTone": 38,
+             "rest": false,
+             "box": {
+              "x": 27.0637,
+              "y": 26.3,
+              "l": 0,
+              "r": 0,
+              "t": 0,
+              "b": 0
+             }
+            }
+           ]
+          },
+          {
+           "timestamp": {
+            "s": "1/2",
+            "real": 0.5
+           },
+           "box": {
+            "x": 31.1106,
+            "y": 24.3,
+            "l": -0.4212,
+            "r": 0.8424,
+            "t": 0.5,
+            "b": 3.5
+           },
+           "notes": [
+            {
+             "halfTone": 0,
+             "rest": true,
+             "box": {
+              "x": 31.1106,
+              "y": 24.8,
+              "l": 0,
+              "r": 0,
+              "t": 0,
+              "b": 0
+             }
+            }
+           ]
+          },
+          {
+           "timestamp": {
+            "s": "3/4",
+            "real": 0.75
+           },
+           "box": {
+            "x": 35.3373,
+            "y": 24.3,
+            "l": -0.4212,
+            "r": 0.8424,
+            "t": 0.5,
+            "b": 3.5
+           },
+           "notes": [
+            {
+             "halfTone": 0,
+             "rest": true,
+             "box": {
+              "x": 35.3373,
+              "y": 24.8,
+              "l": 0,
+              "r": 0,
+              "t": 0,
+              "b": 0
+             }
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "number": 2,
+         "box": {
+          "x": 38.9428,
+          "y": 24.3,
+          "l": 0,
+          "r": 15.6567,
+          "t": 0,
+          "b": 4
+         },
+         "staffEntries": []
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "score": "ties-score.musicxml"
+}

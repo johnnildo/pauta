@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 4.0 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">
+<score-partwise version="4.0">
+  <part-list>
+    <score-part id="P1">
+      <part-name>Piano</part-name>
+    </score-part>
+  </part-list>
+  <part id="P1">
+
+    <!-- Measure 1: Eb5 tied to Eb5 (adjacent, should auto-advance) + D3 bass -->
+    <measure number="1">
+      <attributes>
+        <divisions>4</divisions>
+        <key><fifths>-3</fifths></key>
+        <time><beats>4</beats><beat-type>4</beat-type></time>
+        <staves>2</staves>
+        <clef number="1"><sign>G</sign><line>2</line></clef>
+        <clef number="2"><sign>F</sign><line>4</line></clef>
+      </attributes>
+      <!-- Beat 1: Eb5 with tie start -->
+      <note>
+        <pitch><step>E</step><alter>-1</alter><octave>5</octave></pitch>
+        <duration>4</duration>
+        <voice>1</voice>
+        <type>quarter</type>
+        <staff>1</staff>
+        <notations><slur type="start" number="1"/></notations>
+      </note>
+      <!-- Beat 2: Eb5 tied continuation (adjacent same pitch via slur) -->
+      <note>
+        <pitch><step>E</step><alter>-1</alter><octave>5</octave></pitch>
+        <duration>4</duration>
+        <voice>1</voice>
+        <type>quarter</type>
+        <staff>1</staff>
+        <notations><slur type="stop" number="1"/></notations>
+      </note>
+      <!-- Beat 3: C5 -->
+      <note>
+        <pitch><step>C</step><octave>5</octave></pitch>
+        <duration>4</duration>
+        <voice>1</voice>
+        <type>quarter</type>
+        <staff>1</staff>
+      </note>
+      <!-- Beat 4: C5 -->
+      <note>
+        <pitch><step>C</step><octave>5</octave></pitch>
+        <duration>4</duration>
+        <voice>1</voice>
+        <type>quarter</type>
+        <staff>1</staff>
+      </note>
+      <!-- Bass: D3 on beat 2 -->
+      <backup><duration>16</duration></backup>
+      <note><rest/><duration>4</duration><voice>2</voice><type>quarter</type><staff>2</staff></note>
+      <note>
+        <pitch><step>D</step><octave>3</octave></pitch>
+        <duration>4</duration>
+        <voice>2</voice>
+        <type>quarter</type>
+        <staff>2</staff>
+      </note>
+      <note><rest/><duration>4</duration><voice>2</voice><type>quarter</type><staff>2</staff></note>
+      <note><rest/><duration>4</duration><voice>2</voice><type>quarter</type><staff>2</staff></note>
+    </measure>
+
+    <!-- Measure 2: Phrasing slur over Eb5...other notes...Eb5 (NOT a tie) -->
+    <measure number="2">
+      <!-- Beat 1: Eb5 with phrasing slur start -->
+      <note>
+        <pitch><step>E</step><alter>-1</alter><octave>5</octave></pitch>
+        <duration>4</duration>
+        <voice>1</voice>
+        <type>quarter</type>
+        <staff>1</staff>
+        <notations><slur type="start" number="2"/></notations>
+      </note>
+      <!-- Beat 2: F5 (different pitch, breaks the "tie") -->
+      <note>
+        <pitch><step>F</step><octave>5</octave></pitch>
+        <duration>4</duration>
+        <voice>1</voice>
+        <type>quarter</type>
+        <staff>1</staff>
+      </note>
+      <!-- Beat 3: Eb5 with slur stop (same pitch as start, but NOT adjacent = NOT a tie) -->
+      <note>
+        <pitch><step>E</step><alter>-1</alter><octave>5</octave></pitch>
+        <duration>4</duration>
+        <voice>1</voice>
+        <type>quarter</type>
+        <staff>1</staff>
+        <notations><slur type="stop" number="2"/></notations>
+      </note>
+      <!-- Beat 4: C5 -->
+      <note>
+        <pitch><step>C</step><octave>5</octave></pitch>
+        <duration>4</duration>
+        <voice>1</voice>
+        <type>quarter</type>
+        <staff>1</staff>
+      </note>
+    </measure>
+
+  </part>
+</score-partwise>

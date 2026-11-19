@@ -47,10 +47,14 @@ PDF/page export, OSMD's playback.
 
 Parity is checked against the original, not by eye:
 
-1. **Golden dumps.** A node script runs the original OSMD build headless on a score and
-   dumps (a) the cursor walk: per step the notes, pitches, ties, ornaments, grace flags,
-   staff, duration; (b) graphical geometry: systems, measures, notehead positions and
-   bounding boxes. Not yet built; whether OSMD runs headless under jsdom is unverified.
+1. **Golden dumps.** `tools/golden/dump.mjs` runs the original OSMD bundle in headless
+   Chrome (the engine piano-practice's Electron uses; jsdom would measure text
+   differently) and writes `tests/golden/<score>.json`: (a) the cursor walk, per step the
+   notes with pitch, length, tie role, slur roles, grace flag, ornament, staff, voice;
+   (b) bounding boxes of pages, systems, staff lines, measures, staff entries and notes,
+   in OSMD units. Container width 1200 px, same draw options as piano-practice, skyline
+   backend forced to Plain (the port has no WebGL path). Reruns are byte-identical.
+   Regenerate: `node tools/golden/dump.mjs tests/fixtures/*.musicxml`.
 2. **Rust dumps** in the same JSON shape, compared with a tolerance.
 3. Corpus: the 4 piano-practice fixtures and generated sight-reading exercises first,
    then OSMD's `test/data`.
@@ -60,7 +64,7 @@ Parity is checked against the original, not by eye:
 
 | # | Deliverable | Done when |
 |---|---|---|
-| M0 | Golden-dump harness (node, original OSMD) | Dumps for the 4 fixtures checked in |
+| M0 | Golden-dump harness (headless Chrome, original OSMD) | Dumps for the 4 fixtures checked in. **Done 18-Nov-2026** |
 | M1 | Model + MusicXML reader + iterator: `Common/DataObjects`, `VoiceData`, `MusicSheet`, `ScoreIO`, `MusicParts` | Cursor-walk dump equals OSMD's on the fixtures. This alone feeds piano-practice's `getNotesAtCursor` |
 | M2 | VexFlow core: render context, glyphs, stave, clef, key/time signature, stave note, accidental, formatter | Single-measure geometry matches |
 | M3 | OSMD layout: `EngravingRules`, `MusicSheetCalculator` (+VexFlow), `MusicSystemBuilder`, `SkyBottomLineCalculator`, `BoundingBox`, drawer | System breaks and notehead positions match on the fixtures |
@@ -72,3 +76,4 @@ Parity is checked against the original, not by eye:
 
 - 18-Nov-2026: workspace created; `Fraction` ported with OSMD's tests plus parity cases.
 - 18-Nov-2026: renamed osmd-rs -> pauta (crates osmd -> pauta, vexflow -> pauta-engrave).
+- 18-Nov-2026: `Pitch` ported (14 tests, 5 of them OSMD's). M0 done: golden dumps for the 4 fixtures.
