@@ -49,7 +49,8 @@ function pageMain(cases, wantSvg) {
     if (typeof v === "number" || typeof v === "string" || typeof v === "boolean" || v === null) return v;
     if (Array.isArray(v)) return v.map(plain);
     if (typeof v === "object") {
-      if (v.constructor !== Object) return `<${v.constructor.name}>`;
+      // esbuild renames some classes to `_Name`.
+      if (v.constructor !== Object) return `<${v.constructor.name.replace(/^_+/, "")}>`;
       const o = {};
       for (const k of Object.keys(v)) o[k] = plain(v[k]);
       return o;
@@ -102,6 +103,7 @@ function pageMain(cases, wantSvg) {
           if (!(a.$ in env)) throw new Error("unbound " + a.$);
           return env[a.$];
         }
+        if ("$u" in a) return undefined;
         if ("$c" in a) return path(a.$c);
         if ("$new" in a) {
           const [cls, ...rest] = a.$new;
@@ -113,7 +115,7 @@ function pageMain(cases, wantSvg) {
       }
       return a;
     };
-    const target = (t) => (t.startsWith("VF.") ? path(t.slice(3)) : env[t]);
+    const target = (t) => (t === "VF" ? VF : t.startsWith("VF.") ? path(t.slice(3)) : env[t]);
     const call = (t, m, rest) => {
       const obj = target(t);
       if (!obj) throw new Error("no target " + t);
@@ -130,7 +132,9 @@ function pageMain(cases, wantSvg) {
         } else if (kind === "call") {
           call(r[0], r[1], r.slice(2));
         } else if (kind === "let") {
-          env[r[0]] = call(r[1], r[2], r.slice(3));
+          env[r[0]] = r[2].startsWith(".")
+            ? r[2].slice(1).split(".").reduce((o, k) => o[k], target(r[1]))
+            : call(r[1], r[2], r.slice(3));
         } else if (kind === "set") {
           const [t, prop, v] = r;
           const keys = prop.split(".");

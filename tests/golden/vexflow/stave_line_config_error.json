@@ -1,0 +1,1 @@
+{"name":"stave_line_config_error","source":"stave.js setConfigForLine range check","ops":[["new","stave","Stave",10,10,300],["call","stave","setConfigForLine",5,{"visible":true}]],"calls":[],"measures":[],"probes":[],"error":"The line number must be within the range of the number of lines in the Stave."}
