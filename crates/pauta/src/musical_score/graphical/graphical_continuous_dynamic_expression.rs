@@ -659,9 +659,9 @@ mod tests {
     use crate::musical_score::graphical::graphical_music_sheet::test_support::empty_graphical_sheet;
     use crate::musical_score::graphical::music_system::MusicSystem;
     use crate::musical_score::graphical::staff_line::StaffLine;
-    use crate::musical_score::ix::{MultiExpressionIx, SourceMeasureIx, StaffIx};
-    use crate::musical_score::voice_data::SourceMeasure;
+    use crate::musical_score::ix::{InstrumentIx, MultiExpressionIx, SourceMeasureIx};
     use crate::musical_score::voice_data::expressions::ContinuousDynamicExpression;
+    use crate::musical_score::voice_data::{SourceMeasure, Staff};
 
     fn setup(dynamic_type: ContDynamicEnum, label: &str) -> (GraphicalMusicSheet, GraphicalExpressionIx) {
         let mut g = empty_graphical_sheet();
@@ -678,7 +678,8 @@ mod tests {
             MultiExpressionIx(0),
         ));
         let system = MusicSystem::create(&mut g, 0);
-        let staff_line = StaffLine::create(&mut g, system, StaffIx(0));
+        let staff = g.sheet.push_staff(Staff::new(InstrumentIx(0), 1));
+        let staff_line = StaffLine::create(&mut g, system, staff);
         let e = GraphicalContinuousDynamicExpression::create(&mut g, cd, staff_line, Some(SourceMeasureIx(0)), None);
         (g, e)
     }

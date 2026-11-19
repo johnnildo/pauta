@@ -116,16 +116,17 @@ mod tests {
     use crate::musical_score::graphical::graphical_music_sheet::test_support::empty_graphical_sheet;
     use crate::musical_score::graphical::music_system::MusicSystem;
     use crate::musical_score::graphical::staff_line::StaffLine;
-    use crate::musical_score::ix::{MultiExpressionIx, SourceMeasureIx, StaffIx};
-    use crate::musical_score::voice_data::SourceMeasure;
+    use crate::musical_score::ix::{InstrumentIx, MultiExpressionIx, SourceMeasureIx};
     use crate::musical_score::voice_data::expressions::InstantaneousDynamicExpression;
+    use crate::musical_score::voice_data::{SourceMeasure, Staff};
 
     #[test]
     fn label_is_the_dynamic_name_centered() {
         let mut g = empty_graphical_sheet();
         g.sheet.source_measures.push(SourceMeasure::new(1));
         let system = MusicSystem::create(&mut g, 0);
-        let staff_line = StaffLine::create(&mut g, system, StaffIx(0));
+        let staff = g.sheet.push_staff(Staff::new(InstrumentIx(0), 1));
+        let staff_line = StaffLine::create(&mut g, system, staff);
         let measure = GraphicalMeasure::create(&mut g, MeasureKind::Normal, None, Some(SourceMeasureIx(0)), None);
         let d = g.sheet.push_instantaneous_dynamic_expression(InstantaneousDynamicExpression::new(
             "MF",
