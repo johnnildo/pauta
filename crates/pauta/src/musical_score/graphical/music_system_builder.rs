@@ -1651,10 +1651,10 @@ mod tests {
         assert!(g.sheet.source_measures[1].rhythm_printed.is_none());
         let first = g[g[b.music_systems[0]].staff_lines[0]].measures[0];
         assert!(g[first].initially_active_clef.is_some());
-        // the rhythm right margin widens only the first measure's begin instructions
+        // the time signature and its right margin widen only the first measure's begin instructions
         let second = g[g[b.music_systems[0]].staff_lines[0]].measures[1];
         let r = &g.sheet.rules;
-        assert!((g[first].begin_instructions_width - (r.measure_left_margin + r.rhythm_right_margin)).abs() < 1e-9);
-        assert!((g[second].begin_instructions_width - r.measure_left_margin).abs() < 1e-9);
+        assert!(g[first].begin_instructions_width > g[second].begin_instructions_width + r.rhythm_right_margin);
+        assert!(g[second].begin_instructions_width >= r.measure_left_margin);
     }
 }

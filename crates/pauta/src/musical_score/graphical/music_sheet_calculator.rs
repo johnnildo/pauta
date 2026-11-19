@@ -463,17 +463,16 @@ impl MusicSheetCalculator {
             let x_offset = g.sheet.rules.measure_number_label_x_offset;
             let label_offset_x = if measure != first && x_offset != 0.0 && !x_offset.is_nan() { x_offset } else { 0.0 };
 
-            let sm = source_measure_of(g, measure);
-            let printed = {
+            // `parentSourceMeasure` is only read where JS evaluates it (an extra instruction
+            // measure has none)
+            let is_first_measure_and_not_printed_one = g.sheet.rules.use_xml_measure_numbers && measure_number == 1 && {
+                let sm = source_measure_of(g, measure);
                 let s = &mut g.sheet;
-                s.source_measures[sm].get_printed_measure_number(&s.rules)
+                s.source_measures[sm].get_printed_measure_number(&s.rules) != 1
             };
-            let is_first_measure_and_not_printed_one =
-                g.sheet.rules.use_xml_measure_numbers && measure_number == 1 && printed != 1;
-            let implicit = g.sheet.source_measures[sm].implicit_measure;
             if ((measure_number == previous_measure_number
                 || measure_number as f64 >= previous_measure_number as f64 + g.sheet.rules.measure_number_label_offset)
-                && !implicit)
+                && !g.sheet.source_measures[source_measure_of(g, measure)].implicit_measure)
                 || is_first_measure_and_not_printed_one
             {
                 if measure_number != 1 || measure != first || is_first_measure_and_not_printed_one {

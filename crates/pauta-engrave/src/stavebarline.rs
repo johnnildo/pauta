@@ -52,6 +52,10 @@ impl BarlineType {
 pub struct Barline {
     pub thickness: f64,
     pub type_: BarlineType,
+    /// OSMD replaces this barline's `draw` (`VexFlowMeasure.addMeasureLine` without initial
+    /// line): a repeat begin then gets no plain bar at the stave start, and a double heavy bar
+    /// is not drawn.
+    pub osmd_draw_without_initial_line: bool,
 }
 
 fn barline(m: &StaveModifier) -> &Barline {
@@ -100,7 +104,7 @@ impl Barline {
         let element = Element::with_type("Barline");
         let mut m = StaveModifier::from_parts(
             element,
-            StaveModifierKind::Barline(Box::new(Barline { thickness: tables::STAVE_LINE_THICKNESS, type_ })),
+            StaveModifierKind::Barline(Box::new(Barline { thickness: tables::STAVE_LINE_THICKNESS, type_, osmd_draw_without_initial_line: false })),
         );
         m.set_position(Position::Begin);
         Barline::set_type(&mut m, type_);
@@ -123,7 +127,10 @@ impl Barline {
     pub fn draw(m: &mut StaveModifier, stave: &Stave, ctx: &mut dyn RenderContext) {
         m.element.set_rendered(true);
         let x = m.x;
+        let osmd = barline(m).osmd_draw_without_initial_line;
         match barline(m).type_ {
+            BarlineType::RepeatBegin if osmd => Barline::draw_repeat_bar(stave, ctx, x, true),
+            BarlineType::DoubleHeavy if osmd => {}
             BarlineType::Single => Barline::draw_vertical_bar(stave, ctx, x, false, false),
             BarlineType::Double => Barline::draw_vertical_bar(stave, ctx, x, true, false),
             BarlineType::DoubleHeavy => Barline::draw_vertical_bar(stave, ctx, x, true, true),
