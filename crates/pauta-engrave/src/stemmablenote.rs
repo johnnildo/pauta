@@ -136,12 +136,13 @@ impl Note {
         Ok(())
     }
 
-    /// `getStemX()`, with StaveNote's override.
+    /// `getStemX()`, with the StaveNote and TabNote overrides.
     pub fn get_stem_x(&self, vf: &Vf) -> f64 {
-        if let NoteKind::Stave(_) = self.kind {
-            return crate::stavenote::StaveNote::get_stem_x(self, vf);
+        match self.kind {
+            NoteKind::Stave(_) => crate::stavenote::StaveNote::get_stem_x(self, vf),
+            NoteKind::Tab(_) => crate::tabnote::TabNote::get_stem_x(self, vf),
+            _ => self.get_stem_x_stemmable(vf),
         }
-        self.get_stem_x_stemmable(vf)
     }
 
     /// StemmableNote.prototype.getStemX.
@@ -155,8 +156,11 @@ impl Note {
         self.get_absolute_x(vf) + self.x_shift + (self.get_glyph_width() / 2.0)
     }
 
-    /// `getStemExtension()`, with GraceNote's override.
+    /// `getStemExtension()`, with the GraceNote and TabNote overrides.
     pub fn get_stem_extension(&self) -> f64 {
+        if let NoteKind::Tab(_) = self.kind {
+            return crate::tabnote::TabNote::get_stem_extension(self);
+        }
         if let NoteKind::Stave(s) = &self.kind
             && s.grace.is_some()
         {

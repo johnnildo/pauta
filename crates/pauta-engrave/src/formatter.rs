@@ -2,8 +2,9 @@
 //! the caller; its methods take `&mut Vf`.
 //!
 //! The render-context arguments (`preFormat`'s `renderingContext`, `format`'s `context`) are
-//! gone: they only set the TickContexts' context, which nothing reads. `FormatAndDrawTab` is
-//! left as a stub until TabNote/TabStave and StaveConnector are ported.
+//! gone: they only set the TickContexts' context, which nothing reads. The `*_ctx` variants take
+//! the context of the stave the notes are formatted to (JS `stave.context`), which TabNotes
+//! measure their frets with.
 
 use std::collections::HashMap;
 
@@ -13,6 +14,7 @@ use crate::fraction::Fraction;
 use crate::modifiercontext::ModifierContext;
 use crate::note::Note;
 use crate::render_context::RenderContext;
+use crate::staveconnector::StaveConnector;
 use crate::stavenote::StaveNote;
 use crate::tables;
 use crate::tickcontext::TickContext;
@@ -237,7 +239,14 @@ impl Formatter {
 
         let mut formatter = Formatter::new();
         formatter.join_voices(vf, &[voice])?;
-        formatter.format_to_stave(vf, &[voice], stave, FormatOptions { align_rests: params.align_rests, stave: Some(stave) })?;
+        // The stave is assumed to have `ctx` as its context.
+        formatter.format_to_stave_ctx(
+            vf,
+            &[voice],
+            stave,
+            FormatOptions { align_rests: params.align_rests, stave: Some(stave) },
+            Some(&mut *ctx),
+        )?;
 
         vf[voice].set_stave(stave);
         Voice::draw(vf, voice, ctx, Some(stave))?;
@@ -245,12 +254,46 @@ impl Formatter {
             Beam::draw(vf, beam, ctx)?;
         }
 
-        Voice::get_bounding_box(vf, voice)
+        Voice::get_bounding_box_ctx(vf, voice, Some(ctx))
     }
 
-    /// `Formatter.FormatAndDrawTab(...)`.
-    pub fn format_and_draw_tab() {
-        todo!("TODO(port): formatter.js FormatAndDrawTab needs TabNote, TabStave and StaveConnector")
+    /// `Formatter.FormatAndDrawTab(ctx, tabstave, stave, tabnotes, notes, autobeam, params)`: tab
+    /// and stave notes aligned on two staves, drawn, with a connector between the staves.
+    /// `params.auto_beam` is JS `autobeam` merged with `params`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn format_and_draw_tab(
+        vf: &mut Vf,
+        ctx: &mut dyn RenderContext,
+        tabstave: StaveId,
+        stave: StaveId,
+        tabnotes: &[NoteId],
+        notes: &[NoteId],
+        params: FormatAndDrawOptions,
+    ) -> vex::Result<()> {
+        let mut v = Voice::new(tables::TIME4_4);
+        v.set_mode(Mode::Soft);
+        let notevoice = vf.add_voice(v);
+        Voice::add_tickables(vf, notevoice, notes)?;
+
+        let mut v = Voice::new(tables::TIME4_4);
+        v.set_mode(Mode::Soft);
+        let tabvoice = vf.add_voice(v);
+        Voice::add_tickables(vf, tabvoice, tabnotes)?;
+
+        let beams = if params.auto_beam { Beam::apply_and_get_beams(vf, notevoice, None, None)? } else { Vec::new() };
+
+        let mut formatter = Formatter::new();
+        formatter.join_voices(vf, &[notevoice])?.join_voices(vf, &[tabvoice])?;
+        formatter.format_to_stave(vf, &[notevoice, tabvoice], stave, FormatOptions { align_rests: params.align_rests, stave: None })?;
+
+        Voice::draw(vf, notevoice, ctx, Some(stave))?;
+        Voice::draw(vf, tabvoice, ctx, Some(tabstave))?;
+        for beam in beams {
+            Beam::draw(vf, beam, ctx)?;
+        }
+
+        StaveConnector::new(stave, tabstave).draw(vf, ctx);
+        Ok(())
     }
 
     /// `Formatter.AlignRestsToNotes(notes, alignAllNotes, alignTuplets)`: moves rests (beamed
@@ -387,6 +430,19 @@ impl Formatter {
     /// `preFormat(justifyWidth, renderingContext, voices, stave)`: lays the tick contexts out
     /// at their minimum widths, then spreads the remaining space by ticks.
     pub fn pre_format(&mut self, vf: &mut Vf, justify_width: f64, voices: Option<&[VoiceId]>, stave: Option<StaveId>) {
+        self.pre_format_ctx(vf, justify_width, voices, stave, None);
+    }
+
+    /// `preFormat` where `ctx` is the context of `stave` (JS `stave.context`), which TabNotes put
+    /// on the stave measure their frets with.
+    pub fn pre_format_ctx(
+        &mut self,
+        vf: &mut Vf,
+        justify_width: f64,
+        voices: Option<&[VoiceId]>,
+        stave: Option<StaveId>,
+        mut ctx: Option<&mut dyn RenderContext>,
+    ) {
         let contexts = self.tick_contexts.clone().expect("formatter.js preFormat: no tick contexts");
         let context_list = &contexts.list;
         let resolution_multiplier = contexts.resolution_multiplier;
@@ -394,7 +450,7 @@ impl Formatter {
         if let (Some(voices), Some(stave)) = (voices, stave) {
             for &voice in voices {
                 vf[voice].set_stave(stave);
-                Voice::pre_format(vf, voice);
+                Voice::pre_format_ctx(vf, voice, ctx.as_deref_mut().map(|c| c as &mut dyn RenderContext));
             }
         }
 
@@ -615,10 +671,22 @@ impl Formatter {
 
     /// `format(voices, justifyWidth, options)`.
     pub fn format(&mut self, vf: &mut Vf, voices: &[VoiceId], justify_width: f64, options: FormatOptions) -> vex::Result<&mut Self> {
+        self.format_ctx(vf, voices, justify_width, options, None)
+    }
+
+    /// `format` where `ctx` is the context of `options.stave` (see `pre_format_ctx`).
+    pub fn format_ctx(
+        &mut self,
+        vf: &mut Vf,
+        voices: &[VoiceId],
+        justify_width: f64,
+        options: FormatOptions,
+        ctx: Option<&mut dyn RenderContext>,
+    ) -> vex::Result<&mut Self> {
         self.voices = voices.to_vec();
         self.align_rests(vf, voices, options.align_rests)?;
         self.create_tick_contexts(vf, voices)?;
-        self.pre_format(vf, justify_width, Some(voices), options.stave);
+        self.pre_format_ctx(vf, justify_width, Some(voices), options.stave, ctx);
 
         if options.stave.is_some() {
             self.post_format(vf);
@@ -628,8 +696,20 @@ impl Formatter {
 
     /// `formatToStave(voices, stave, options)`: justifies to the stave's note area.
     pub fn format_to_stave(&mut self, vf: &mut Vf, voices: &[VoiceId], stave: StaveId, options: FormatOptions) -> vex::Result<&mut Self> {
+        self.format_to_stave_ctx(vf, voices, stave, options, None)
+    }
+
+    /// `formatToStave` where `ctx` is the context of `options.stave` (see `pre_format_ctx`).
+    pub fn format_to_stave_ctx(
+        &mut self,
+        vf: &mut Vf,
+        voices: &[VoiceId],
+        stave: StaveId,
+        options: FormatOptions,
+        ctx: Option<&mut dyn RenderContext>,
+    ) -> vex::Result<&mut Self> {
         let justify_width = vf[stave].get_note_end_x() - vf[stave].get_note_start_x() - 10.0;
-        self.format(vf, voices, justify_width, options)
+        self.format_ctx(vf, voices, justify_width, options, ctx)
     }
 }
 

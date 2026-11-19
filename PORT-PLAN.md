@@ -130,6 +130,10 @@ Chrome and writes `tests/golden/vexflow/<case>.json` (committed). Text calibrati
   x/y shift), ornament, annotation, tremolo, stringnumber, frethandfinger, strokes. 46 golden cases
   (`tools/golden/cases/modifiers.mjs`), 45 matching; `strokes_arpeggio_directionless_grace` waits
   for GraceNoteGroup. Beamed variants and the tab-note tests of these files are not cases yet.
+- 18-Nov-2026: pauta-engrave grace note groups, note sub-groups, clef notes, tab notes, bends,
+  vibratos, `Formatter.FormatAndDrawTab`; `get_semibrave_rest` builds a real NoteHead. 36 golden
+  cases (`tools/golden/cases/gracetab.mjs`), all matching; beamed and slurred grace notes wait in
+  `gracetab_pending.mjs` for beams and ties (goldens not generated yet).
 
 ## Known engrave mismatches
 
@@ -144,3 +148,10 @@ case mismatches. Divergences that no golden shows:
 - `Tremolo` ignores `setPosition`: its constructor sets `Modifier.Position.CENTER`, which is
   `undefined` in 1.2.93, so `getModifierStartXY` adds no x offset; the port computes that start
   point directly (`tremolo.rs`). Nothing calls `setPosition` on a Tremolo.
+- TabNote measures its frets with the stave's context (`stave.context` in JS), which is not stored:
+  `Note::set_stave_ctx`, `Voice::pre_format_ctx`, `Voice::get_bounding_box_ctx` and
+  `Formatter::{pre_format,format,format_to_stave}_ctx` take it. `Voice::draw` and `FormatAndDraw`
+  pass the context they draw with (JS uses the stave's own, the same one in VexFlow's and OSMD's
+  flows); `TabNote.reset` (from `setStemDirection` after `setStave`) does not re-measure, where JS
+  repeats the measuring calls with the same result.
+- GraceNoteGroup does not keep the slur it draws (`this.slur`; nothing reads it).

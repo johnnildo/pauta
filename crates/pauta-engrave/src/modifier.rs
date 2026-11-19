@@ -226,8 +226,13 @@ impl Modifier {
         self.spacing_from_next_modifier
     }
 
-    /// `setXShift(x)`: away from the note (left modifiers shift left).
+    /// `setXShift(x)`: away from the note (left modifiers shift left); Bend's override keeps the
+    /// sign and updates its width.
     pub fn set_x_shift(&mut self, x: f64) {
+        if let ModifierKind::Bend(_) = self.kind {
+            Bend::set_x_shift(self, x);
+            return;
+        }
         self.x_shift = 0.0;
         if self.position == Position::Left {
             self.x_shift -= x;

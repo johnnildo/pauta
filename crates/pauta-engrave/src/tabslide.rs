@@ -2,14 +2,16 @@
 //! of kind [`TieKind::Slide`]: a TabTie drawn as a straight rising or falling line, with the
 //! text `sl.`.
 //!
-//! DIVERGENCE: without a direction JS reads it from the frets of the TabNotes
-//! (`getPositions()[0].fret`); `try_new` needs it given (OSMD always passes one). TODO(port):
-//! the fret fallback once tabnote.js is ported.
+//! Without a direction JS reads it from the TabNotes' first frets; that needs the arena, so it
+//! is [`TabSlide::try_new_from_frets`].
 
 use crate::render_context::RenderContext;
 use crate::stavetie::{StaveTie, TieFont, TieKind, TieNotes, TieParams};
 use crate::tabtie::TabTie;
+use crate::note::NoteKind;
+use crate::tabnote::Fret;
 use crate::vex::{self, RuntimeError};
+use crate::vf::{NoteId, Vf};
 
 pub struct TabSlide;
 
@@ -33,12 +35,35 @@ impl TabSlide {
         TabSlide::try_new(notes, direction).unwrap_or_else(|e| panic!("new TabSlide: {e}"))
     }
 
+    /// `new TabSlide(notes, direction)` where `direction` may be falsy: then it slides down when
+    /// the first note's first fret is higher than the last note's (`parseInt` comparison).
+    pub fn try_new_from_frets(vf: &Vf, notes: TieNotes, direction: f64) -> vex::Result<StaveTie> {
+        if vex::truthy(direction) {
+            return TabSlide::try_new(notes, direction);
+        }
+        let first_fret = |note: Option<NoteId>| -> f64 {
+            let note = note.expect("tabslide.js: notes.first_note/last_note.getPositions()");
+            let NoteKind::Tab(tab) = &vf[note].kind else {
+                panic!("tabslide.js: getPositions is not a function (not a TabNote)");
+            };
+            match &tab.positions[0].fret {
+                Fret::Num(n) => vex::parse_int_number(*n),
+                Fret::Str(s) => vex::js_parse_int(s),
+            }
+        };
+        let first = first_fret(notes.first_note);
+        let last = first_fret(notes.last_note);
+        let direction = if first > last { TabSlide::SLIDE_DOWN } else { TabSlide::SLIDE_UP };
+        TabSlide::try_new(notes, direction)
+    }
+
+    /// `new TabSlide(notes, direction)` with a truthy `direction`.
     pub fn try_new(notes: TieNotes, direction: f64) -> vex::Result<StaveTie> {
         let mut tie = TabTie::try_new(notes.clone(), Some("sl."))?;
         tie.element.set_attribute("type", "TabSlide");
 
         if !vex::truthy(direction) {
-            return Err(RuntimeError::new("BadArguments", "TabSlide: the direction from the TabNotes' frets is not ported"));
+            return Err(RuntimeError::new("BadArguments", "TabSlide: no direction; use try_new_from_frets"));
         }
 
         tie.kind = TieKind::Slide { slide_direction: direction };

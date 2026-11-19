@@ -253,7 +253,7 @@ pub fn construct(env: &mut Env, cls: &str, args: &[Val]) -> Option<OpResult> {
             }
             "StaveTie" => host("StaveTie", StaveTie::try_new(tie_notes(&a(0))?, a(1).opt_str()?)?),
             "TabTie" => host("TabTie", TabTie::try_new(tie_notes(&a(0))?, a(1).opt_str()?)?),
-            "TabSlide" => host("TabSlide", TabSlide::try_new(tie_notes(&a(0))?, a(1).opt_num()?.unwrap_or(f64::NAN))?),
+            "TabSlide" => host("TabSlide", TabSlide::try_new_from_frets(&env.vf, tie_notes(&a(0))?, a(1).opt_num()?.unwrap_or(f64::NAN))?),
             "Curve" => host("Curve", Curve::try_new(opt_note(&a(0))?, opt_note(&a(1))?, curve_options(&a(2))?)?),
             "TextBracket" => {
                 let o = a(0);

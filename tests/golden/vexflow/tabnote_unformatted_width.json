@@ -1,0 +1,1 @@
+{"name":"tabnote_unformatted_width","source":"tabnote_tests.js width: getWidth throws before formatting","ops":[["new","n","TabNote",{"positions":[{"str":6,"fret":6},{"str":4,"fret":5}],"duration":"1"}],["probe","width","n","getWidth"]],"calls":[],"measures":[],"probes":[],"error":"Can't call GetWidth on an unformatted note."}

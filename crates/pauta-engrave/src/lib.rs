@@ -1,8 +1,7 @@
 //! pauta-engrave: port of the VexFlow 1.2.93 subset OSMD draws with (OSMD's VexFlowPatch applied).
 //! Drawing goes through a backend-agnostic render context, not SVG.
 //!
-//! Every module of the scope (PORT-PLAN.md) is declared here; modules still marked
-//! `TODO(port)` are stubs holding the placeholder types the arena (`vf`) needs.
+//! Every module of the scope (PORT-PLAN.md) is declared here.
 
 pub mod fonts;
 pub mod fraction;

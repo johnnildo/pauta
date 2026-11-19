@@ -91,7 +91,7 @@ pub fn tie_right_x(vf: &Vf, note: NoteId) -> f64 {
     let n = &vf[note];
     match n.kind {
         NoteKind::Stave(_) => StaveNote::get_tie_right_x(n, vf),
-        NoteKind::Tab(_) => todo!("TODO(port): tabnote.js getTieRightX"),
+        NoteKind::Tab(_) => crate::tabnote::TabNote::get_tie_right_x(n, vf),
         _ => panic!("note.getTieRightX is not a function ({})", n.element.attrs.type_),
     }
 }
@@ -101,7 +101,7 @@ pub fn tie_left_x(vf: &Vf, note: NoteId) -> f64 {
     let n = &vf[note];
     match n.kind {
         NoteKind::Stave(_) => StaveNote::get_tie_left_x(n, vf),
-        NoteKind::Tab(_) => todo!("TODO(port): tabnote.js getTieLeftX"),
+        NoteKind::Tab(_) => crate::tabnote::TabNote::get_tie_left_x(n, vf),
         _ => panic!("note.getTieLeftX is not a function ({})", n.element.attrs.type_),
     }
 }

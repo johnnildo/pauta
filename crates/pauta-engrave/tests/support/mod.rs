@@ -10,6 +10,7 @@
 
 mod ctx_ops;
 mod flow_ops;
+mod gracetab_ops;
 mod modifier_ops;
 mod note_ops;
 mod spanner_ops;
@@ -18,7 +19,7 @@ mod staves_ops;
 
 use std::any::Any;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use pauta_engrave::element::Element;
@@ -86,6 +87,8 @@ pub struct Env {
     pub vf: Vf,
     pub ctx: RecordingContext,
     pub vars: HashMap<String, Val>,
+    /// Staves `setContext` was called on (JS `stave.context`, which TabNote.setStave reads).
+    pub staves_with_context: HashSet<StaveId>,
 }
 
 pub type Construct = fn(&mut Env, &str, &[Val]) -> Option<OpResult>;
@@ -94,11 +97,11 @@ pub type Getter = fn(&mut Env, &Val, &str) -> Option<OpResult>;
 pub type Setter = fn(&mut Env, &Val, &str, &Val) -> Option<Result<(), OpError>>;
 pub type Constant = fn(&str) -> Option<Val>;
 
-pub const CONSTRUCTORS: &[Construct] = &[stave_ops::construct, flow_ops::construct, staves_ops::construct, modifier_ops::construct, note_ops::construct, spanner_ops::construct];
-pub const CALLS: &[Method] = &[ctx_ops::call, spanner_ops::call, staves_ops::call, stave_ops::call, flow_ops::call, modifier_ops::call, note_ops::call];
-pub const GETTERS: &[Getter] = &[spanner_ops::get, staves_ops::get, stave_ops::get, flow_ops::get, modifier_ops::get, note_ops::get];
-pub const SETTERS: &[Setter] = &[spanner_ops::set, staves_ops::set, stave_ops::set, modifier_ops::set, note_ops::set];
-pub const CONSTANTS: &[Constant] = &[stave_ops::constant, staves_ops::constant, modifier_ops::constant, note_ops::constant, spanner_ops::constant];
+pub const CONSTRUCTORS: &[Construct] = &[stave_ops::construct, flow_ops::construct, staves_ops::construct, modifier_ops::construct, gracetab_ops::construct, note_ops::construct, spanner_ops::construct];
+pub const CALLS: &[Method] = &[ctx_ops::call, spanner_ops::call, staves_ops::call, stave_ops::call, flow_ops::call, modifier_ops::call, gracetab_ops::call, note_ops::call];
+pub const GETTERS: &[Getter] = &[spanner_ops::get, staves_ops::get, stave_ops::get, flow_ops::get, modifier_ops::get, gracetab_ops::get, note_ops::get];
+pub const SETTERS: &[Setter] = &[spanner_ops::set, staves_ops::set, stave_ops::set, modifier_ops::set, gracetab_ops::set, note_ops::set];
+pub const CONSTANTS: &[Constant] = &[stave_ops::constant, staves_ops::constant, modifier_ops::constant, gracetab_ops::constant, note_ops::constant, spanner_ops::constant];
 
 impl Val {
     pub fn num(&self) -> Result<f64, OpError> {
@@ -277,6 +280,9 @@ impl Env {
 
     pub fn call(&mut self, this: &Val, method: &str, args: &[Val]) -> OpResult {
         if method == "setContext" {
+            if let Val::Stave(s) = this {
+                self.staves_with_context.insert(*s);
+            }
             return Ok(this.clone());
         }
         for c in CALLS {
@@ -391,7 +397,7 @@ pub struct RunResult {
 pub fn run_ops(ops: &[Value]) -> RunResult {
     Element::set_next_id(1000);
     let vars = HashMap::from([("ctx".to_string(), Val::Ctx)]);
-    let mut env = Env { vf: Vf::new(), ctx: RecordingContext::new(), vars };
+    let mut env = Env { vf: Vf::new(), ctx: RecordingContext::new(), vars, staves_with_context: HashSet::new() };
     let mut probes = Vec::new();
     let mut error = None;
     let mut stopped_at = ops.len();
