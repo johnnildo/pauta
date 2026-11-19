@@ -295,6 +295,77 @@ fn skia_ascender_descender(face: &ttf_parser::Face) -> (i32, i32) {
     }
 }
 
+/// A glyph of laid-out text, for backends that draw text themselves (the debug raster
+/// backend): its face, and where and how big Chrome would put it.
+#[derive(Clone, Copy)]
+pub struct PlacedGlyph {
+    pub face: &'static ttf_parser::Face<'static>,
+    pub glyph_id: ttf_parser::GlyphId,
+    /// The glyph origin relative to the text origin (the baseline start), in px, y down.
+    pub x: f64,
+    pub y: f64,
+    /// px per font unit.
+    pub scale: f64,
+    /// Blink synthesizes the style the face lacks: skew x by y / 4, embolden by 1/24 em.
+    pub synthetic_italic: bool,
+    pub synthetic_bold: bool,
+}
+
+impl TextMeasurer {
+    /// The glyphs of `text` as [`TextMeasurer::measure`] lays them out (same white-space
+    /// collapsing, font selection, fallback and advances).
+    pub fn layout(&self, text: &str, font: &CssFont) -> Vec<PlacedGlyph> {
+        let text = collapse_white_space(text);
+        let size = effective_size(font.size_px());
+        if text.is_empty() || size.is_nan() || size <= 0.0 {
+            return Vec::new();
+        }
+        let style = Style { weight: parse_weight(&font.weight), italic: is_italic(&font.style) };
+        let mut families = Vec::new();
+        let mut fonts = Vec::new();
+        for family in parse_family_list(&font.family) {
+            if let Some((name, f)) = self.select_family(&family, style) {
+                families.push(name);
+                fonts.push(f);
+            }
+        }
+        if fonts.is_empty() {
+            let Some((name, f)) = self.select_family(STANDARD_FAMILY, style) else { return Vec::new() };
+            families.push(name);
+            fonts.push(f);
+        }
+        let scale = Scale::new(size);
+
+        let mut glyphs = Vec::new();
+        let mut pen = 0i64;
+        for (run_font, run_text) in self.segment(&text, &families, &fonts, style) {
+            let face = &run_font.face.face;
+            let upem = face.units_per_em() as i64;
+            let ft_scale = scale.ft_scale(upem);
+            let mut buffer = rustybuzz::UnicodeBuffer::new();
+            buffer.push_str(run_text);
+            let shaped = rustybuzz::shape(face, &[], buffer);
+            for (info, pos) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {
+                let gid = ttf_parser::GlyphId(info.glyph_id as u16);
+                let hmtx = face.glyph_hor_advance(gid).unwrap_or(0) as i64;
+                let advance = ft_mul_div(hmtx, ft_scale, 64) + scale.hb_units(pos.x_advance as i64 - hmtx, upem);
+                let ttf: &'static ttf_parser::Face<'static> = &run_font.face.face;
+                glyphs.push(PlacedGlyph {
+                    face: ttf,
+                    glyph_id: gid,
+                    x: (pen + scale.hb_units(pos.x_offset as i64, upem)) as f64 / 65536.0,
+                    y: -(scale.hb_units(pos.y_offset as i64, upem) as f64 / 65536.0),
+                    scale: f64::from(size) / upem as f64,
+                    synthetic_italic: run_font.synthetic_italic,
+                    synthetic_bold: run_font.synthetic_bold,
+                });
+                pen += advance;
+            }
+        }
+        glyphs
+    }
+}
+
 /// The size-dependent fixed-point factors.
 struct Scale {
     /// Blink's effective font size (px).

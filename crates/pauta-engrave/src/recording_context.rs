@@ -210,6 +210,88 @@ impl RenderContext for RecordingContext {
     }
 }
 
+/// Plays recorded calls into another context (the debug raster backend draws a run this way).
+/// Fails on a call name it does not know or arguments of the wrong shape.
+pub fn replay(calls: &[Call], ctx: &mut dyn RenderContext) -> Result<(), String> {
+    for call in calls {
+        let bad = || format!("cannot replay {}{:?}", call.name, call.args);
+        let num = |i: usize| match call.args.get(i) {
+            Some(Arg::Num(n)) => Ok(*n),
+            Some(Arg::Null) | None => Ok(f64::NAN),
+            _ => Err(bad()),
+        };
+        let text = |i: usize| match call.args.get(i) {
+            Some(Arg::Str(s)) => Ok(Some(s.as_str())),
+            Some(Arg::Null) | None => Ok(None),
+            _ => Err(bad()),
+        };
+        let str = |i: usize| text(i)?.ok_or_else(bad);
+        match call.name.as_str() {
+            "setFont" => ctx.set_font(str(0)?, num(1)?, text(2)?),
+            "setRawFont" => ctx.set_raw_font(str(0)?),
+            "setFillStyle" => ctx.set_fill_style(str(0)?),
+            "setBackgroundFillStyle" => ctx.set_background_fill_style(str(0)?),
+            "setStrokeStyle" => ctx.set_stroke_style(str(0)?),
+            "setShadowColor" => ctx.set_shadow_color(str(0)?),
+            "setShadowBlur" => ctx.set_shadow_blur(num(0)?),
+            "setLineWidth" => ctx.set_line_width(num(0)?),
+            "setLineCap" => ctx.set_line_cap(str(0)?),
+            "setLineDash" => match call.args.first() {
+                Some(Arg::Arr(a)) => {
+                    let dash = a.iter().map(|d| if let Arg::Num(n) = d { *n } else { f64::NAN }).collect::<Vec<_>>();
+                    ctx.set_line_dash(&dash);
+                }
+                _ => return Err(bad()),
+            },
+            "rect" => ctx.rect(num(0)?, num(1)?, num(2)?, num(3)?),
+            "fillRect" => ctx.fill_rect(num(0)?, num(1)?, num(2)?, num(3)?),
+            "clearRect" => ctx.clear_rect(num(0)?, num(1)?, num(2)?, num(3)?),
+            "beginPath" => ctx.begin_path(),
+            "moveTo" => ctx.move_to(num(0)?, num(1)?),
+            "lineTo" => ctx.line_to(num(0)?, num(1)?),
+            "bezierCurveTo" => ctx.bezier_curve_to(num(0)?, num(1)?, num(2)?, num(3)?, num(4)?, num(5)?),
+            "quadraticCurveTo" => ctx.quadratic_curve_to(num(0)?, num(1)?, num(2)?, num(3)?),
+            "arc" => {
+                let anticlockwise = matches!(call.args.get(5), Some(Arg::Bool(true)));
+                ctx.arc(num(0)?, num(1)?, num(2)?, num(3)?, num(4)?, anticlockwise);
+            }
+            "closePath" => ctx.close_path(),
+            "fill" => ctx.fill(),
+            "stroke" => match call.args.first() {
+                Some(Arg::Obj(o)) => {
+                    let get = |k: &str| o.iter().find(|(kk, _)| kk == k).and_then(|(_, v)| match v {
+                        Arg::Str(s) => Some(s.as_str()),
+                        _ => None,
+                    });
+                    ctx.stroke_with_attributes(get("class").unwrap_or(""), get("id"));
+                }
+                _ => ctx.stroke(),
+            },
+            "fillText" => ctx.fill_text(str(0)?, num(1)?, num(2)?),
+            "measureText" => {
+                ctx.measure_text(str(0)?);
+            }
+            "save" => ctx.save(),
+            "restore" => ctx.restore(),
+            "openGroup" => {
+                let attrs = match call.args.get(2) {
+                    Some(Arg::Obj(o)) => Some(GroupAttributes {
+                        pointer_bbox: o.iter().any(|(k, v)| k == "pointerBBox" && *v == Arg::Bool(true)),
+                    }),
+                    _ => None,
+                };
+                ctx.open_group(text(0)?, text(1)?, attrs);
+            }
+            "closeGroup" => ctx.close_group(),
+            "=lineWidth" => ctx.assign_line_width(num(0)?),
+            "=strokeStyle" => ctx.assign_stroke_style(str(0)?),
+            "=lineCap" => ctx.assign_line_cap(str(0)?),
+            _ => return Err(bad()),
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -226,5 +308,27 @@ mod tests {
         assert_eq!(ctx.calls[2].args, vec![Arg::Str("clef".into()), Arg::Null, Arg::Null]);
         assert_eq!(ctx.calls[4].name, "=lineWidth");
         assert_eq!(ctx.font.font.size, "10pt");
+    }
+
+    #[test]
+    fn replay_reproduces_the_calls() {
+        let mut a = RecordingContext::new();
+        a.save();
+        a.set_font("Arial", 12.0, Some("bold"));
+        a.open_group(Some("g"), Some("id"), Some(GroupAttributes { pointer_bbox: true }));
+        a.begin_path();
+        a.move_to(1.0, f64::NAN);
+        a.arc(1.0, 2.0, 3.0, 0.0, 1.0, true);
+        a.stroke_with_attributes("stem", None);
+        a.set_line_dash(&[1.0, 2.0]);
+        a.fill_text("x", 1.0, 2.0);
+        a.measure_text("x");
+        a.assign_line_width(2.0);
+        a.close_group();
+        a.restore();
+        let mut b = RecordingContext::new();
+        replay(&a.calls, &mut b).unwrap();
+        assert_eq!(a.calls, b.calls);
+        assert!(replay(&[Call { name: "nope".into(), args: vec![] }], &mut b).is_err());
     }
 }

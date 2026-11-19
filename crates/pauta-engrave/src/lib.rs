@@ -16,6 +16,8 @@ pub mod element;
 pub mod glyph;
 pub mod music;
 pub mod recording_context;
+#[cfg(feature = "raster")]
+pub mod raster_context;
 pub mod renderer;
 pub mod tables;
 pub mod textnote;
