@@ -800,7 +800,8 @@ pub struct GlyphProps {
     pub line_below: f64,
     pub code_head: Option<&'static str>,
     pub rest: bool,
-    pub position: Option<&'static str>,
+    /// StaveNote overwrites it with the rest key (`this.glyph.position = key`).
+    pub position: Option<String>,
     pub code: Option<&'static str>,
     pub shift_right: Option<f64>,
     pub stem_up_x_offset: Option<f64>,
@@ -991,7 +992,7 @@ pub fn get_glyph_props(duration: &str, type_: Option<&str>) -> vex::Result<Optio
             props.flag = v;
         }
         props.rest = t.rest;
-        props.position = t.position;
+        props.position = t.position.map(str::to_string);
         if let Some(v) = t.dot_shift_y {
             props.dot_shift_y = v;
         }
@@ -1217,7 +1218,7 @@ mod tests {
         assert_eq!((p.code_head, p.stem, p.flag, p.rest, p.line_below), (Some("va5"), false, false, true, 1.0));
         assert_eq!(p.beam_count, Some(1.0));
         let p = get_glyph_props("q", None).unwrap().unwrap();
-        assert_eq!((p.code_head, p.stem, p.position), (Some("vb"), true, None));
+        assert_eq!((p.code_head, p.stem, p.position.as_deref()), (Some("vb"), true, None));
         let p = get_glyph_props("2", Some("s")).unwrap().unwrap();
         assert_eq!((p.code_head, p.get_width(None)), (None, SLASH_NOTEHEAD_WIDTH));
         let p = get_glyph_props("4", Some("x3")).unwrap().unwrap();
