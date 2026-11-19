@@ -3,9 +3,14 @@
 //
 //   node tools/golden/dump.mjs [--width 1200] [--out tests/golden] score.musicxml...
 //   node tools/golden/dump.mjs --walk-only --out tests/golden/samples score.(xml|musicxml|mxl)...
+//   node tools/golden/dump.mjs --layout --out tests/golden/layout score.(xml|musicxml|mxl)...
 //
-// --walk-only writes only the cursor walk, to <out>/<file name>.json (extension kept), and
-// loads .mxl files as binary.
+// --walk-only writes only the cursor walk, to <out>/<file name>.json (extension kept).
+// --layout adds intermediate layout data for phase B of the layout port: per page the page
+// labels, per system the system lines and instrument/measure-number labels, per staff line
+// the sky and bottom lines and the expression labels, per measure the instruction and staff
+// entry widths, per note the drawn accidental. Output goes to <out>/<file name>.json too.
+// Both load .mxl files as binary. Without them the output is unchanged.
 //
 // Writes <out>/<score>.json with the cursor walk and the graphical bounding boxes, both in
 // OSMD units (1 unit = 10 px at zoom 1). Needs google-chrome-stable and OSMD's bundle
@@ -20,15 +25,17 @@ const args = process.argv.slice(2);
 let width = 1200;
 let outDir = "tests/golden";
 let walkOnly = false;
+let layout = false;
 const scores = [];
 for (let i = 0; i < args.length; i++) {
   if (args[i] === "--width") width = Number(args[++i]);
   else if (args[i] === "--out") outDir = args[++i];
   else if (args[i] === "--walk-only") walkOnly = true;
+  else if (args[i] === "--layout") layout = true;
   else scores.push(args[i]);
 }
 if (scores.length === 0) {
-  console.error("usage: dump.mjs [--width px] [--out dir] [--walk-only] score.musicxml...");
+  console.error("usage: dump.mjs [--width px] [--out dir] [--walk-only | --layout] score.musicxml...");
   process.exit(2);
 }
 
@@ -36,7 +43,7 @@ const bundle = resolve(process.env.OSMD_BUNDLE ?? join(homedir(),
   "repos/Typescript/Desktop/piano-practice/node_modules/opensheetmusicdisplay/build/opensheetmusicdisplay.min.js"));
 
 // Runs inside the page. Kept free of closures over this file so it can be stringified.
-async function pageMain(xml, width, walkOnly, mxlBase64) {
+async function pageMain(xml, width, walkOnly, mxlBase64, layout) {
   const r4 = (v) => Math.round(v * 1e4) / 1e4;
   const frac = (f) => (f ? { s: f.toString(), real: r4(f.RealValue) } : null);
   const box = (o) => {
@@ -46,6 +53,7 @@ async function pageMain(xml, width, walkOnly, mxlBase64) {
       l: r4(ps.BorderLeft), r: r4(ps.BorderRight), t: r4(ps.BorderTop), b: r4(ps.BorderBottom),
     };
   };
+  const label = (l) => ({ text: l.Label.text, box: box(l) });
   const tieRole = (n) => (!n.NoteTie ? null : n.NoteTie.StartNote === n ? "start" : "continue");
 
   const div = document.getElementById("score");
@@ -97,34 +105,51 @@ async function pageMain(xml, width, walkOnly, mxlBase64) {
 
   if (walkOnly) return { osmdVersion: osmd.Version, walk };
 
-  const pages = osmd.GraphicSheet.MusicPages.map((page) => ({
+  // `extra(o, f)`: o plus f()'s keys in --layout mode, o alone otherwise (same key order).
+  const extra = (o, f) => (layout ? Object.assign(o, f()) : o);
+  const pages = osmd.GraphicSheet.MusicPages.map((page) => extra({
     box: box(page),
-    systems: page.MusicSystems.map((system) => ({
+    systems: page.MusicSystems.map((system) => extra({
       box: box(system),
-      staffLines: system.StaffLines.map((line) => ({
+      staffLines: system.StaffLines.map((line) => extra({
         box: box(line),
-        measures: line.Measures.map((m) => ({
+        measures: line.Measures.map((m) => extra({
           number: m.MeasureNumber,
           box: box(m),
           staffEntries: m.staffEntries.map((se) => ({
             timestamp: frac(se.relInMeasureTimestamp),
             box: box(se),
-            notes: se.graphicalVoiceEntries.flatMap((gve) => gve.notes.map((gn) => ({
+            notes: se.graphicalVoiceEntries.flatMap((gve) => gve.notes.map((gn) => extra({
               halfTone: gn.sourceNote.halfTone,
               rest: gn.sourceNote.isRest(),
               box: box(gn),
-            }))),
+            }, () => ({ accidental: gn.DrawnAccidental })))),
           })),
+        }, () => ({
+          widths: {
+            begin: r4(m.beginInstructionsWidth), minStaffEntries: r4(m.minimumStaffEntriesWidth),
+            scale: r4(m.staffEntriesScaleFactor), end: r4(m.endInstructionsWidth),
+          },
+        }))),
+      }, () => ({
+        skyLine: (line.SkyLine ?? []).map(r4),
+        bottomLine: (line.BottomLine ?? []).map(r4),
+        expressions: line.AbstractExpressions.map((e) => ({
+          placement: e.Placement, label: e.Label ? label(e.Label) : null, box: box(e),
         })),
-      })),
-    })),
-  }));
+      }))),
+    }, () => ({
+      systemLines: system.SystemLines.map((l) => ({ type: l.lineType, box: box(l) })),
+      labels: system.Labels.map(label),
+      measureNumberLabels: system.MeasureNumberLabels.map(label),
+    }))),
+  }, () => ({ labels: page.Labels.map(label) })));
 
   return { osmdVersion: osmd.Version, width, walk, pages };
 }
 
 function dumpOne(scorePath) {
-  const isMxl = walkOnly && scorePath.endsWith(".mxl");
+  const isMxl = (walkOnly || layout) && scorePath.endsWith(".mxl");
   const xml = isMxl ? "" : readFileSync(scorePath, "utf8");
   const mxlBase64 = isMxl ? readFileSync(scorePath).toString("base64") : "";
   const dir = mkdtempSync(join(tmpdir(), "pauta-golden-"));
@@ -136,7 +161,7 @@ function dumpOne(scorePath) {
 <body><div id="score"></div><pre id="golden"></pre><pre id="error"></pre>
 <script>
 ${pageMain.toString()}
-pageMain(${lit(xml)}, ${width}, ${walkOnly}, ${lit(mxlBase64)})
+pageMain(${lit(xml)}, ${width}, ${walkOnly}, ${lit(mxlBase64)}, ${layout})
   .then((r) => {
     const bytes = new TextEncoder().encode(JSON.stringify(r));
     let bin = ""; for (const b of bytes) bin += String.fromCharCode(b);
@@ -170,7 +195,7 @@ let failed = 0;
 for (const score of scores) {
   try {
     const result = dumpOne(score);
-    const out = walkOnly
+    const out = walkOnly || layout
       ? join(outDir, basename(score) + ".json")
       : join(outDir, basename(score).replace(/\.(musicxml|xml)$/, "") + ".json");
     writeFileSync(out, JSON.stringify(result, null, 1) + "\n");
