@@ -1,3 +1,5 @@
 target/
 tests/golden/samples/
 tests/golden/samples-full/
+tools/golden/node_modules/
+tools/golden/build/

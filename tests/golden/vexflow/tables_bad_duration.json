@@ -1,0 +1,1 @@
+{"name":"tables_bad_duration","source":"tables.js durationToTicks throws","ops":[["probe","bad","VF","durationToTicks","3"]],"calls":[],"measures":[],"probes":[],"error":"The provided duration is not valid: 3"}

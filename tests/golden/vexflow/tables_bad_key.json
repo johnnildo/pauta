@@ -1,0 +1,1 @@
+{"name":"tables_bad_key","source":"tables.js keyProperties throws","ops":[["probe","bad","VF","keyProperties","h/4"]],"calls":[],"measures":[],"probes":[],"error":"Invalid key name: H"}

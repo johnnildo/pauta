@@ -1,0 +1,1 @@
+{"name":"ornament_bad_type","source":"ornament.js: unknown type throws","ops":[["new","o","Ornament","nope"]],"calls":[],"measures":[],"probes":[],"error":"Ornament not found: 'nope'"}

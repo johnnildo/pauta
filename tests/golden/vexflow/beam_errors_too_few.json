@@ -1,0 +1,1 @@
+{"name":"beam_errors_too_few","source":"beam.js constructor: one note","ops":[["new","n","StaveNote",{"keys":["c/4"],"duration":"8"}],["new","b","Beam",[{"$":"n"}]]],"calls":[],"measures":[],"probes":[],"error":"Too few notes for beam."}

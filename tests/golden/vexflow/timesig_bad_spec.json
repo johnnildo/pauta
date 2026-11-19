@@ -1,0 +1,1 @@
+{"name":"timesig_bad_spec","source":"timesignature.js parseTimeSpec throws BadTimeSignature","ops":[["new","t","TimeSignature","4567"]],"calls":[],"measures":[],"probes":[],"error":"Invalid time spec: 4567. Must be in the form \"<numerator>/<denominator>\""}

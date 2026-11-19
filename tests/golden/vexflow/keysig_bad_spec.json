@@ -1,0 +1,1 @@
+{"name":"keysig_bad_spec","source":"keysignature.js format throws on a bad spec","ops":[["new","s","Stave",10,10,300],["call","s","addKeySignature","H"],["call","s","setContext",{"$":"ctx"}],["call","s","draw"]],"calls":[],"measures":[],"probes":[],"error":"Bad key signature spec: 'H'"}

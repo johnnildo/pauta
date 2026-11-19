@@ -1,0 +1,1 @@
+{"name":"articulation_no_note","source":"articulation.js: draw without a note throws","ops":[["new","a","Articulation","a."],["call","a","setContext",{"$":"ctx"}],["call","a","draw"]],"calls":[],"measures":[],"probes":[],"error":"Can't draw Articulation without a note and index."}

@@ -1,0 +1,1 @@
+{"name":"stavetie_bad_indices","source":"stavetie.js setNotes: index sizes differ","ops":[["new","n","StaveNote",{"keys":["c/4"],"duration":"4"}],["new","t","StaveTie",{"first_note":{"$":"n"},"first_indices":[0,1],"last_indices":[0]}]],"calls":[],"measures":[],"probes":[],"error":"Tied notes must have similar index sizes"}
