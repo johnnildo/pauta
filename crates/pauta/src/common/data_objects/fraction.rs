@@ -47,6 +47,12 @@ impl Fraction {
         Self::new(numerator, denominator, 0.0, true)
     }
 
+    /// `clone()` / `Fraction.createFromFraction`: unlike a `Copy`, recomputes the real value,
+    /// which [`Fraction::expand`] leaves stale.
+    pub fn create_from_fraction(fraction: &Fraction) -> Fraction {
+        Self::new(fraction.numerator, fraction.denominator, fraction.whole_value, false)
+    }
+
     /// Returns the larger of two fractions (`f2` when equal).
     pub fn max(f1: Fraction, f2: Fraction) -> Fraction {
         if f1.real_value > f2.real_value { f1 } else { f2 }
