@@ -838,3 +838,16 @@ add("osmd_format_beg_modifiers", "Stave.formatBegModifiers on a grand staff with
   for (const t of texts) ops.push(["call", "ctx", "measureText", t]);
   add("text_measure", "calibration for text_measurer.rs", ops);
 }
+
+// More cases live in tools/golden/cases/*.mjs, one file per work area, each exporting
+// `addCases(add, helpers)`; they are appended in file-name order.
+{
+  const { readdirSync } = await import("node:fs");
+  const { dirname } = await import("node:path");
+  const { fileURLToPath, pathToFileURL } = await import("node:url");
+  const dir = join(dirname(fileURLToPath(import.meta.url)), "cases");
+  for (const f of readdirSync(dir).filter((f) => f.endsWith(".mjs")).sort()) {
+    const mod = await import(pathToFileURL(join(dir, f)).href);
+    mod.addCases(add, { R, K, NEW, U, ctx });
+  }
+}
