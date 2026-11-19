@@ -23,6 +23,8 @@ PDF/page export, OSMD's playback.
 
 ## Rules
 
+The detailed translation rules are in PORTING-GUIDE.md.
+
 - **One Rust module per OSMD file**, same folder layout (`MusicalScore/Graphical/X.ts` →
   `musical_score/graphical/x.rs`), header naming the source file. Keep OSMD's method
   names in snake_case so each function can be diffed against its original.
