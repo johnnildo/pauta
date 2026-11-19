@@ -1778,10 +1778,12 @@ impl GraphicalMeasure {
     fn create_ornaments(g: &mut GraphicalMusicSheet, this: GraphicalMeasureIx) {
         for gse in g[this].staff_entries.clone() {
             for gve in g[gse].graphical_voice_entries.clone() {
-                let vf_stave_note = g[gve].vf.vf_stave_note.expect("voice entry without vfStaveNote");
+                let vf_stave_note = g[gve].vf.vf_stave_note;
                 let source = g[g[gve].notes[0]].source_note;
                 let ve = g.sheet.note(source).voice_entry;
                 if let Some(container) = g.sheet.voice_entry(ve).ornament_container.clone() {
+                    // only a voice entry with ornaments reads it (JS)
+                    let vf_stave_note = vf_stave_note.expect("voice entry without vfStaveNote");
                     vex_flow_converter::generate_ornaments(g, vf_stave_note, &container);
                 }
             }
@@ -1823,7 +1825,8 @@ impl GraphicalMeasure {
             }
         }
         let mut fingering_index: i64 = -1;
-        let vf_stave_note = g[gve].vf.vf_stave_note.expect("voice entry without vfStaveNote");
+        let vf_stave_note = g[gve].vf.vf_stave_note;
+        // only notes with a fingering/string read it (JS)
         for &note in &notes {
             let Some(fingering) = g.sheet.note(g[note].source_note).fingering else {
                 fingering_index += 1;
@@ -1897,12 +1900,22 @@ impl GraphicalMeasure {
                     let width = string_number.get_width();
                     StringNumber::set_offset_y(&mut string_number, offset_y_sign * ordering * width * 2.0 / 3.0);
                     let string_number = g.vf.add_modifier(string_number);
-                    VfNote::add_modifier(&mut g.vf, vf_stave_note, string_number, fingering_index as usize);
+                    VfNote::add_modifier(
+                        &mut g.vf,
+                        vf_stave_note.expect("voice entry without vfStaveNote"),
+                        string_number,
+                        fingering_index as usize,
+                    );
                     continue;
                 }
             }
             let fret_finger = g.vf.add_modifier(fret_finger);
-            VfNote::add_modifier(&mut g.vf, vf_stave_note, fret_finger, fingering_index as usize);
+            VfNote::add_modifier(
+                &mut g.vf,
+                vf_stave_note.expect("voice entry without vfStaveNote"),
+                fret_finger,
+                fingering_index as usize,
+            );
         }
     }
 
@@ -1912,7 +1925,8 @@ impl GraphicalMeasure {
             return;
         }
         let notes = g[gve].notes.clone();
-        let vf_stave_note = g[gve].vf.vf_stave_note.expect("voice entry without vfStaveNote");
+        let vf_stave_note = g[gve].vf.vf_stave_note;
+        // only notes with a fingering/string read it (JS)
         for (string_index, &note) in notes.iter().enumerate() {
             let Some(instruction) = g.sheet.note(g[note].source_note).string_instruction else { continue };
             let value = g.sheet.technical_instruction(instruction).value.clone();
@@ -1938,7 +1952,12 @@ impl GraphicalMeasure {
             }
             StringNumber::set_offset_y(&mut vf_string_number, offset_y);
             let vf_string_number = g.vf.add_modifier(vf_string_number);
-            VfNote::add_modifier(&mut g.vf, vf_stave_note, vf_string_number, string_index);
+            VfNote::add_modifier(
+                &mut g.vf,
+                vf_stave_note.expect("voice entry without vfStaveNote"),
+                vf_string_number,
+                string_index,
+            );
         }
     }
 
