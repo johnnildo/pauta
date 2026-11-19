@@ -1,0 +1,3 @@
+//! Port of `src/curve.js` (VexFlow 1.2.93 + OSMD VexFlowPatch).
+//!
+//! TODO(port): not ported yet. A plain struct owned by the caller; its methods take `&Vf`.
