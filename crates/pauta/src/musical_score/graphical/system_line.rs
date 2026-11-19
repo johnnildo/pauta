@@ -1,5 +1,6 @@
 //! Port of `src/MusicalScore/Graphical/SystemLine.ts` (OSMD 1.9.7).
 
+use crate::musical_score::graphical::engraving_rules::EngravingRules;
 use crate::musical_score::graphical::graphical_music_sheet::GraphicalMusicSheet;
 use crate::musical_score::graphical::graphical_object::GraphicalObjectRef;
 use crate::musical_score::graphical::ix::*;
@@ -42,5 +43,32 @@ impl SystemLine {
         ix
     }
 
-    // TODO(fork A): getLineWidth, getSystemLineWidth (static).
+    /// The width of the line group for the given line type.
+    pub fn get_object_width_for_line_type(rules: &EngravingRules, system_line_type: SystemLinesEnum) -> f64 {
+        match system_line_type {
+            SystemLinesEnum::SingleThin => rules.system_thin_line_width,
+            SystemLinesEnum::DoubleThin => {
+                rules.system_thin_line_width * 2.0 + rules.distance_between_vertical_system_lines
+            }
+            SystemLinesEnum::ThinBold => {
+                rules.system_thin_line_width
+                    + rules.system_bold_line_width
+                    + rules.distance_between_vertical_system_lines
+            }
+            SystemLinesEnum::BoldThinDots | SystemLinesEnum::DotsThinBold => {
+                rules.system_thin_line_width
+                    + rules.system_bold_line_width
+                    + rules.distance_between_vertical_system_lines
+                    + rules.system_dot_width
+                    + rules.distance_between_dot_and_line
+            }
+            SystemLinesEnum::DotsBoldBoldDots => {
+                2.0 * rules.system_bold_line_width
+                    + 2.0 * rules.system_dot_width
+                    + 2.0 * rules.distance_between_dot_and_line
+                    + rules.distance_between_vertical_system_lines
+            }
+            _ => 0.0,
+        }
+    }
 }

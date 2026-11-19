@@ -1,11 +1,17 @@
 //! Port of `src/MusicalScore/Graphical/GraphicalStaffEntry.ts` (OSMD 1.9.7) together with the
 //! fields of `VexFlow/VexFlowStaffEntry.ts` (one concrete type).
+//!
+//! `VexFlowStaffEntry`'s methods (`calculateXPosition`, `setMaxAccidentals`,
+//! `setModifierXOffsets`) are `PHASE B` hooks.
 
 use crate::common::data_objects::Fraction;
+use crate::musical_score::graphical::abstract_graphical_instruction::AbstractGraphicalInstruction;
 use crate::musical_score::graphical::graphical_music_sheet::GraphicalMusicSheet;
 use crate::musical_score::graphical::graphical_object::GraphicalObjectRef;
 use crate::musical_score::graphical::ix::*;
-use crate::musical_score::ix::{SourceStaffEntryIx, TieIx};
+use crate::musical_score::graphical::sky_bottom_line_calculator::SkyBottomLineCalculator;
+use crate::musical_score::graphical::vex_flow::vex_flow_graphical_symbol_factory;
+use crate::musical_score::ix::{NoteIx, SlurIx, SourceStaffEntryIx, TieIx, VoiceEntryIx, VoiceIx};
 
 #[derive(Clone, Debug)]
 pub struct GraphicalStaffEntry {
@@ -22,8 +28,7 @@ pub struct GraphicalStaffEntry {
     pub tab_staff_entry: Option<GraphicalStaffEntryIx>,
     pub max_accidentals: f64,
     /// `graphicalInstructions`: never filled by OSMD.
-    pub graphical_instructions:
-        Vec<crate::musical_score::graphical::abstract_graphical_instruction::AbstractGraphicalInstruction>,
+    pub graphical_instructions: Vec<AbstractGraphicalInstruction>,
     pub ties: Vec<TieIx>,
     pub graphical_ties: Vec<GraphicalTieIx>,
     pub lyrics_entries: Vec<GraphicalLyricEntryIx>,
@@ -72,36 +77,61 @@ impl GraphicalStaffEntry {
         });
         ix
     }
-}
 
-// Ported by fork C for GraphicalSlur/GraphicalGlissando (the owner, fork A, may replace these).
-impl GraphicalStaffEntry {
+    /// The measure's absolute timestamp plus the entry's relative one.
     pub fn get_absolute_timestamp(g: &GraphicalMusicSheet, this: GraphicalStaffEntryIx) -> Fraction {
-        let measure = g[g[this].parent_measure].parent_source_measure.expect("measure without source measure");
-        let mut result = g.sheet.source_measures[measure.ix()].absolute_timestamp;
+        let measure = g[g[this].parent_measure].parent_source_measure.expect("measure without parentSourceMeasure");
+        let mut result = g.sheet.source_measure(measure).absolute_timestamp;
         if let Some(rel) = g[this].rel_in_measure_timestamp {
             result.add(&rel);
         }
         result
     }
 
-    /// The graphical note of a (slur-starting) note that also ends a tie.
+    /// The note with the tie note's pitch at the tie note's timestamp.
+    pub fn find_tie_graphical_note_from_note(
+        g: &GraphicalMusicSheet,
+        this: GraphicalStaffEntryIx,
+        tie_note: NoteIx,
+    ) -> Option<GraphicalNoteIx> {
+        let tie_note = g.sheet.note(tie_note);
+        let tie_pitch = tie_note.pitch.as_ref().expect("findTieGraphicalNoteFromNote: tie note without pitch");
+        let tie_ts = tie_note.get_absolute_timestamp(&g.sheet);
+        for &gve in &g[this].graphical_voice_entries {
+            for &graphical_note in &g[gve].notes {
+                let note = g.sheet.note(g[graphical_note].source_note);
+                if note.is_rest() {
+                    continue;
+                }
+                let pitch = note.pitch.as_ref().expect("non-rest note without pitch");
+                if pitch.fundamental_note() == tie_pitch.fundamental_note()
+                    && pitch.octave() == tie_pitch.octave()
+                    && note.get_absolute_timestamp(&g.sheet).equals(&tie_ts)
+                {
+                    return Some(graphical_note);
+                }
+            }
+        }
+        None
+    }
+
+    /// The note of the tie note's voice entry that has a tie and the given slur.
     pub fn find_end_tie_graphical_note_from_note_with_starting_slur(
         g: &GraphicalMusicSheet,
         this: GraphicalStaffEntryIx,
-        tie_note: Option<crate::musical_score::ix::NoteIx>,
-        slur: crate::musical_score::ix::SlurIx,
+        tie_note: Option<NoteIx>,
+        slur: SlurIx,
     ) -> Option<GraphicalNoteIx> {
         let tie_note = tie_note?;
-        let tie_ve = g.sheet.note(tie_note).voice_entry;
+        let tie_voice_entry = g.sheet.note(tie_note).voice_entry;
         for &gve in &g[this].graphical_voice_entries {
-            if g[gve].parent_voice_entry != tie_ve {
+            if g[gve].parent_voice_entry != tie_voice_entry {
                 continue;
             }
-            for &gn in &g[gve].notes {
-                let note = g.sheet.note(g[gn].source_note);
+            for &graphical_note in &g[gve].notes {
+                let note = g.sheet.note(g[graphical_note].source_note);
                 if note.tie.is_some() && note.slurs.contains(&slur) {
-                    return Some(gn);
+                    return Some(graphical_note);
                 }
             }
         }
@@ -111,69 +141,281 @@ impl GraphicalStaffEntry {
     pub fn find_graphical_note_from_grace_note(
         g: &GraphicalMusicSheet,
         this: GraphicalStaffEntryIx,
-        grace_note: Option<crate::musical_score::ix::NoteIx>,
+        grace_note: Option<NoteIx>,
     ) -> Option<GraphicalNoteIx> {
         let grace_note = grace_note?;
-        let ve = g.sheet.note(grace_note).voice_entry;
+        let voice_entry = g.sheet.note(grace_note).voice_entry;
         for &gve in &g[this].graphical_voice_entries {
-            if g[gve].parent_voice_entry != ve {
+            if g[gve].parent_voice_entry != voice_entry {
                 continue;
             }
-            for &gn in &g[gve].notes {
-                if g[gn].source_note == grace_note {
-                    return Some(gn);
+            for &graphical_note in &g[gve].notes {
+                if g[graphical_note].source_note == grace_note {
+                    return Some(graphical_note);
                 }
             }
         }
         None
     }
 
+    /// The graphical note of `note`, if this entry is at the note's timestamp.
     pub fn find_graphical_note_from_note(
         g: &GraphicalMusicSheet,
         this: GraphicalStaffEntryIx,
-        note: Option<crate::musical_score::ix::NoteIx>,
+        note: Option<NoteIx>,
     ) -> Option<GraphicalNoteIx> {
         let note = note?;
-        let ve = g.sheet.note(note).voice_entry;
+        let voice_entry = g.sheet.note(note).voice_entry;
         for &gve in &g[this].graphical_voice_entries {
-            if g[gve].parent_voice_entry != ve {
+            if g[gve].parent_voice_entry != voice_entry {
                 continue;
             }
-            for &gn in &g[gve].notes {
-                if g[gn].source_note == note
-                    && Self::get_absolute_timestamp(g, this).equals(&g.sheet.note(note).get_absolute_timestamp(&g.sheet))
+            for &graphical_note in &g[gve].notes {
+                if g[graphical_note].source_note == note
+                    && Self::get_absolute_timestamp(g, this)
+                        .equals(&g.sheet.note(note).get_absolute_timestamp(&g.sheet))
                 {
-                    return Some(gn);
+                    return Some(graphical_note);
                 }
             }
         }
         None
     }
 
-    /// NaN where OSMD returns `undefined`.
+    pub fn get_graphical_note_duration_from_voice(
+        g: &GraphicalMusicSheet,
+        this: GraphicalStaffEntryIx,
+        voice: VoiceIx,
+    ) -> Fraction {
+        for &gve in &g[this].graphical_voice_entries {
+            if g.sheet.voice_entry(g[gve].parent_voice_entry).parent_voice != voice {
+                continue;
+            }
+            return g[g[gve].notes[0]].graphical_note_length;
+        }
+        Fraction::of(0.0, 1.0)
+    }
+
+    /// The graphical notes of `voice_entry` in this entry.
+    pub fn find_voice_entry_graphical_notes(
+        g: &GraphicalMusicSheet,
+        this: GraphicalStaffEntryIx,
+        voice_entry: VoiceEntryIx,
+    ) -> Option<Vec<GraphicalNoteIx>> {
+        g[this]
+            .graphical_voice_entries
+            .iter()
+            .find(|&&gve| g[gve].parent_voice_entry == voice_entry)
+            .map(|&gve| g[gve].notes.clone())
+    }
+
+    /// Whether `voice_entry` belongs to another staff entry of this entry's staff entry link.
+    pub fn is_voice_entry_part_of_linked_voice_entry(
+        g: &GraphicalMusicSheet,
+        this: GraphicalStaffEntryIx,
+        voice_entry: VoiceEntryIx,
+    ) -> bool {
+        let source = g[this].source_staff_entry.expect("staff entry without sourceStaffEntry");
+        if let Some(link) = g.sheet.source_staff_entry(source).staff_entry_link {
+            for &s_entry in &g.sheet.staff_entry_link(link).link_staff_entries {
+                if g.sheet.source_staff_entry(s_entry).voice_entries.contains(&voice_entry) && s_entry != source {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// The shortest non-zero note length (`Number.MAX_VALUE` without notes).
+    pub fn find_staff_entry_min_note_length(g: &GraphicalMusicSheet, this: GraphicalStaffEntryIx) -> Fraction {
+        let mut min_length = Fraction::of(f64::MAX, 1.0);
+        for &gve in &g[this].graphical_voice_entries {
+            for &graphical_note in &g[gve].notes {
+                let cal_note_len = g[graphical_note].graphical_note_length;
+                if cal_note_len.lt(&min_length) && cal_note_len.get_expanded_numerator() > 0.0 {
+                    min_length = cal_note_len;
+                }
+            }
+        }
+        min_length
+    }
+
+    pub fn find_staff_entry_max_note_length(g: &GraphicalMusicSheet, this: GraphicalStaffEntryIx) -> Fraction {
+        let mut max_length = Fraction::of(0.0, 1.0);
+        for &gve in &g[this].graphical_voice_entries {
+            for &graphical_note in &g[gve].notes {
+                let cal_note_len = g[graphical_note].graphical_note_length;
+                if max_length.lt(&cal_note_len) && cal_note_len.get_expanded_numerator() > 0.0 {
+                    max_length = cal_note_len;
+                }
+            }
+        }
+        max_length
+    }
+
+    /// The graphical voice entry of `voice_entry`, created (via the symbol factory) if missing.
+    pub fn find_or_create_graphical_voice_entry(
+        g: &mut GraphicalMusicSheet,
+        this: GraphicalStaffEntryIx,
+        voice_entry: VoiceEntryIx,
+    ) -> GraphicalVoiceEntryIx {
+        if let Some(&gve) =
+            g[this].graphical_voice_entries.iter().find(|&&gve| g[gve].parent_voice_entry == voice_entry)
+        {
+            return gve;
+        }
+        let graphical_voice_entry = vex_flow_graphical_symbol_factory::create_voice_entry(g, voice_entry, this);
+        g[this].graphical_voice_entries.push(graphical_voice_entry);
+        graphical_voice_entry
+    }
+
+    /// The graphical voice entry of a tied note: its own if it is in this entry, else a new
+    /// one for its source voice entry.
+    pub fn find_or_create_graphical_voice_entry_from_graphical_note(
+        g: &mut GraphicalMusicSheet,
+        this: GraphicalStaffEntryIx,
+        graphical_note: GraphicalNoteIx,
+    ) -> GraphicalVoiceEntryIx {
+        let parent = g[graphical_note].parent_voice_entry;
+        if g[this].graphical_voice_entries.contains(&parent) {
+            return parent;
+        }
+        let voice_entry = g.sheet.note(g[graphical_note].source_note).voice_entry;
+        let graphical_voice_entry = vex_flow_graphical_symbol_factory::create_voice_entry(g, voice_entry, this);
+        g[this].graphical_voice_entries.push(graphical_voice_entry);
+        graphical_voice_entry
+    }
+
+    /// Inserts the note so that the list stays ordered by descending relative y (tie end
+    /// notes are added after the others).
+    pub fn add_graphical_note_to_list_at_correct_y_position(
+        g: &mut GraphicalMusicSheet,
+        gve: GraphicalVoiceEntryIx,
+        graphical_note: GraphicalNoteIx,
+    ) {
+        let y = |g: &GraphicalMusicSheet, n: GraphicalNoteIx| g.boxes[g[n].position_and_shape].relative_position().y;
+        let note_y = y(g, graphical_note);
+        let notes = &g[gve].notes;
+        if notes.is_empty() || note_y < y(g, notes[notes.len() - 1]) {
+            g[gve].notes.push(graphical_note);
+        } else {
+            for i in (0..notes.len()).rev() {
+                if y(g, g[gve].notes[i]) > note_y {
+                    g[gve].notes.insert(i + 1, graphical_note);
+                    break;
+                }
+                if i == 0 {
+                    g[gve].notes.insert(0, graphical_note);
+                    break;
+                }
+            }
+        }
+    }
+
+    pub fn has_only_rests(g: &GraphicalMusicSheet, this: GraphicalStaffEntryIx) -> bool {
+        let source = g[this].source_staff_entry.expect("staff entry without sourceStaffEntry");
+        g.sheet.source_staff_entry(source).has_only_rests(&g.sheet)
+    }
+
+    /// The skyline minimum over the entry's x range; NaN where OSMD returns `undefined` (no
+    /// staff line).
     pub fn get_skyline_min(g: &GraphicalMusicSheet, this: GraphicalStaffEntryIx) -> f64 {
-        let Some(staff_line) = g[g[this].parent_measure].parent_staff_line else { return f64::NAN };
+        let Some(staff_line) = g[g[this].parent_measure].parent_staff_line else {
+            return f64::NAN;
+        };
         let (start, end) = Self::get_absolute_start_and_end(g, this);
-        crate::musical_score::graphical::sky_bottom_line_calculator::SkyBottomLineCalculator::get_sky_line_min_in_range(
-            g, staff_line, start, end,
-        )
+        SkyBottomLineCalculator::get_sky_line_min_in_range(g, staff_line, start, end)
     }
 
-    /// NaN where OSMD returns `undefined`.
+    /// Highest y at the entry (negative is up), in absolute OSMD units.
+    pub fn get_highest_y_at_entry(g: &GraphicalMusicSheet, this: GraphicalStaffEntryIx) -> f64 {
+        let staff_line = g[g[this].parent_measure].parent_staff_line.expect("measure without ParentStaffLine");
+        let base_y = g.boxes[g[staff_line].position_and_shape].absolute_position().y;
+        base_y + Self::get_skyline_min(g, this)
+    }
+
+    /// Lowest y at the entry (positive is down), in absolute OSMD units.
+    pub fn get_lowest_y_at_entry(g: &GraphicalMusicSheet, this: GraphicalStaffEntryIx) -> f64 {
+        let staff_line = g[g[this].parent_measure].parent_staff_line.expect("measure without ParentStaffLine");
+        let base_y = g.boxes[g[staff_line].position_and_shape].absolute_position().y;
+        base_y + Self::get_bottomline_max(g, this)
+    }
+
+    /// The bottom line maximum over the entry's x range; NaN where OSMD returns `undefined`.
     pub fn get_bottomline_max(g: &GraphicalMusicSheet, this: GraphicalStaffEntryIx) -> f64 {
-        let Some(staff_line) = g[g[this].parent_measure].parent_staff_line else { return f64::NAN };
+        let Some(staff_line) = g[g[this].parent_measure].parent_staff_line else {
+            return f64::NAN;
+        };
         let (start, end) = Self::get_absolute_start_and_end(g, this);
-        crate::musical_score::graphical::sky_bottom_line_calculator::SkyBottomLineCalculator::get_bottom_line_max_in_range(
-            g, staff_line, start, end,
-        )
+        SkyBottomLineCalculator::get_bottom_line_max_in_range(g, staff_line, start, end)
     }
 
+    /// The entry's x range relative to its staff line.
     pub fn get_absolute_start_and_end(g: &GraphicalMusicSheet, this: GraphicalStaffEntryIx) -> (f64, f64) {
         let bb = &g.boxes[g[this].position_and_shape];
-        let staff_line = g[g[this].parent_measure].parent_staff_line.expect("measure without staff line");
+        let staff_line = g[g[this].parent_measure].parent_staff_line.expect("measure without ParentStaffLine");
         let mut start = bb.absolute_position().x;
         start -= g.boxes[g[staff_line].position_and_shape].absolute_position().x;
         let end = start + bb.size().width;
         (start, end)
+    }
+
+    /// `VexFlowStaffEntry.calculateXPosition`.
+    pub fn calculate_x_position(_g: &mut GraphicalMusicSheet, _this: GraphicalStaffEntryIx) {
+        // PHASE B: VexFlowStaffEntry.calculateXPosition (x from the VexFlow tickables after formatting)
+    }
+
+    /// `VexFlowStaffEntry.setMaxAccidentals`.
+    pub fn set_max_accidentals(g: &mut GraphicalMusicSheet, this: GraphicalStaffEntryIx) -> f64 {
+        // PHASE B: VexFlowStaffEntry.setMaxAccidentals (counts the accidentals of the vfStaveNotes)
+        g[this].max_accidentals
+    }
+
+    /// `VexFlowStaffEntry.setModifierXOffsets`.
+    pub fn set_modifier_x_offsets(_g: &mut GraphicalMusicSheet, _this: GraphicalStaffEntryIx) {
+        // PHASE B: VexFlowStaffEntry.setModifierXOffsets (VexFlow modifier contexts)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::common::data_objects::PointF2D;
+    use crate::musical_score::graphical::graphical_measure::{GraphicalMeasure, MeasureKind};
+    use crate::musical_score::graphical::graphical_music_sheet::test_support::empty_graphical_sheet;
+    use crate::musical_score::graphical::graphical_note::GraphicalNote;
+    use crate::musical_score::graphical::graphical_note::test_support::voice_entry_with_notes;
+    use crate::musical_score::graphical::graphical_voice_entry::GraphicalVoiceEntry;
+
+    #[test]
+    fn notes_are_kept_in_descending_y_order() {
+        let mut g = empty_graphical_sheet();
+        let m = GraphicalMeasure::create(&mut g, MeasureKind::Normal, None, None, None);
+        let se = GraphicalStaffEntry::create(&mut g, m, None, None);
+        let ve = voice_entry_with_notes(&mut g.sheet, &[(1.0, 4.0, 1), (1.0, 8.0, 1), (1.0, 2.0, 1)]);
+        let gve = GraphicalVoiceEntry::create(&mut g, ve, Some(se));
+        let notes = g.sheet.voice_entry(ve).notes.clone();
+        let clef = crate::musical_score::voice_data::instructions::clef_instruction::ClefInstruction::default();
+        let mut gns = Vec::new();
+        for (&n, y) in notes.iter().zip([2.0, 5.0, -1.0]) {
+            let gn = GraphicalNote::create(
+                &mut g,
+                n,
+                gve,
+                clef.clone(),
+                crate::musical_score::voice_data::expressions::OctaveEnum::None,
+                None,
+            );
+            let bb = g[gn].position_and_shape;
+            g.boxes[bb].set_relative_position(PointF2D::new(0.0, y));
+            GraphicalStaffEntry::add_graphical_note_to_list_at_correct_y_position(&mut g, gve, gn);
+            gns.push(gn);
+        }
+        // y 5, 2, -1
+        assert_eq!(g[gve].notes, vec![gns[1], gns[0], gns[2]]);
+        g[se].graphical_voice_entries.push(gve);
+        assert!(GraphicalStaffEntry::find_staff_entry_min_note_length(&g, se).equals(&Fraction::of(1.0, 8.0)));
+        assert!(GraphicalStaffEntry::find_staff_entry_max_note_length(&g, se).equals(&Fraction::of(1.0, 2.0)));
+        assert_eq!(GraphicalStaffEntry::find_or_create_graphical_voice_entry(&mut g, se, ve), gve);
     }
 }
