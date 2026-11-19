@@ -132,8 +132,8 @@ Chrome and writes `tests/golden/vexflow/<case>.json` (committed). Text calibrati
   for GraceNoteGroup. Beamed variants and the tab-note tests of these files are not cases yet.
 - 18-Nov-2026: pauta-engrave grace note groups, note sub-groups, clef notes, tab notes, bends,
   vibratos, `Formatter.FormatAndDrawTab`; `get_semibrave_rest` builds a real NoteHead. 36 golden
-  cases (`tools/golden/cases/gracetab.mjs`), all matching; beamed and slurred grace notes wait in
-  `gracetab_pending.mjs` for beams and ties (goldens not generated yet).
+  cases (`tools/golden/cases/gracetab.mjs`), all matching; beamed and slurred grace notes (9 cases,
+  `gracebeam.mjs`) followed once beams and ties were merged, all matching.
 
 ## Known engrave mismatches
 

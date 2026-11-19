@@ -1,7 +1,5 @@
-// Golden cases for grace note groups that need Beam and StaveTie/TabTie (beamed grace notes,
-// slurs), adapted from VexFlow's gracenote_tests.js and OSMD's VexFlowMeasure. Kept apart from
-// gracetab.mjs because beams and ties are ported in another work stream: generate these goldens
-// once both are merged (`node tools/golden/vexflow.mjs gracebeam_ graceslur_`).
+// Golden cases for grace note groups with Beam and StaveTie/TabTie (beamed grace notes, slurs),
+// adapted from VexFlows gracenote_tests.js and OSMDs VexFlowMeasure.
 
 export function addCases(add, { R, K, NEW, U, ctx }) {
   const drawStave = (s) => [["call", s, "setContext", ctx], ["call", s, "draw"]];
