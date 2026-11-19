@@ -58,7 +58,6 @@ arena! {
     voice_entry, voice_entry_mut, push_voice_entry, voice_entries, VoiceEntry, VoiceEntryIx;
     source_staff_entry, source_staff_entry_mut, push_source_staff_entry, source_staff_entries, SourceStaffEntry, SourceStaffEntryIx;
     vertical_container, vertical_container_mut, push_vertical_container, vertical_containers, VerticalSourceStaffEntryContainer, VerticalContainerIx;
-    source_measure, source_measure_mut, push_source_measure_arena, source_measures, SourceMeasure, SourceMeasureIx;
     staff, staff_mut, push_staff, staff_arena, Staff, StaffIx;
     voice, voice_mut, push_voice, voices, Voice, VoiceIx;
     instrument, instrument_mut, push_instrument, instruments, Instrument, InstrumentIx;
@@ -96,6 +95,9 @@ pub struct MusicSheet {
     pub id_string: String,
     /// `SourceMeasures`, in order (OSMD only appends, so this is also the arena).
     pub source_measures: Vec<SourceMeasure>,
+    /// The measure the reader created after the last one and dropped: OSMD never adds it,
+    /// but objects read into it (when parts differ in length) still point at it.
+    pub discarded_source_measure: Option<SourceMeasure>,
     pub repetition_arena: Vec<Repetition>,
     /// `Repetitions`.
     pub repetitions: Vec<RepetitionIx>,
@@ -177,6 +179,7 @@ impl MusicSheet {
             page_width: 120.0,
             id_string: "uninitialized".to_string(),
             source_measures: Vec::new(),
+            discarded_source_measure: None,
             repetition_arena: Vec::new(),
             repetitions: Vec::new(),
             dyn_list_staves: Vec::new(),
@@ -313,9 +316,25 @@ impl MusicSheet {
         self.current_enrolled_position = Fraction::create_from_fraction(&value);
     }
 
+    pub fn source_measure(&self, ix: SourceMeasureIx) -> &SourceMeasure {
+        match self.source_measures.get(ix.ix()) {
+            Some(m) => m,
+            None => self.discarded_source_measure.as_ref().expect("source measure index"),
+        }
+    }
+
+    pub fn source_measure_mut(&mut self, ix: SourceMeasureIx) -> &mut SourceMeasure {
+        match self.source_measures.get_mut(ix.ix()) {
+            Some(m) => m,
+            None => self.discarded_source_measure.as_mut().expect("source measure index"),
+        }
+    }
+
+    /// `addMeasure`.
     pub fn add_measure(&mut self, mut measure: SourceMeasure) -> SourceMeasureIx {
         measure.measure_list_index = self.source_measures.len();
-        self.push_source_measure_arena(measure)
+        self.source_measures.push(measure);
+        SourceMeasureIx::new(self.source_measures.len() - 1)
     }
 
     /// Gives every instrument without voices a voice 1.

@@ -14,7 +14,8 @@ pub struct SourceStaffEntry {
     pub voice_entries: Vec<VoiceEntryIx>,
     pub staff_entry_link: Option<StaffEntryLinkIx>,
     pub instructions: Vec<InstructionIx>,
-    pub chord_symbol_containers: Vec<ChordSymbolContainerIx>,
+    /// OSMD pushes the reader's result even when it is undefined.
+    pub chord_symbol_containers: Vec<Option<ChordSymbolContainerIx>>,
 }
 
 impl SourceStaffEntry {

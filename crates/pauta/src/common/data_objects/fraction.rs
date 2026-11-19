@@ -11,6 +11,8 @@
 use std::cmp::Ordering;
 use std::fmt;
 
+use crate::common::js::js_number_to_string;
+
 /// sqrt(i32::MAX): keeps numerator and denominator inside a 4-byte signed int.
 const MAXIMUM_ALLOWED_NUMBER: f64 = 46340.0;
 
@@ -299,10 +301,11 @@ impl Fraction {
 
 impl fmt::Display for Fraction {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // JS number formatting (e.g. `-0` prints as `0`)
         if self.whole_value != 0.0 {
-            write!(f, "{} ", self.whole_value)?;
+            write!(f, "{} ", js_number_to_string(self.whole_value))?;
         }
-        write!(f, "{}/{}", self.numerator, self.denominator)
+        write!(f, "{}/{}", js_number_to_string(self.numerator), js_number_to_string(self.denominator))
     }
 }
 

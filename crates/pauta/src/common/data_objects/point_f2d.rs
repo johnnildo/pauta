@@ -1,8 +1,8 @@
 //! Port of `src/Common/DataObjects/PointF2D.ts` (OSMD 1.9.7).
-//!
-//! Also holds [`js_number_to_string`], which `ToString` needs and other ports reuse.
 
 use std::fmt;
+
+use crate::common::js::js_number_to_string;
 
 /// A point on a plane.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -30,42 +30,6 @@ impl fmt::Display for PointF2D {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "[{}, {}]", js_number_to_string(self.x), js_number_to_string(self.y))
     }
-}
-
-/// `Number.prototype.toString()` (radix 10), as used by string concatenation.
-pub(crate) fn js_number_to_string(x: f64) -> String {
-    if x.is_nan() {
-        return "NaN".to_string();
-    }
-    if x.is_infinite() {
-        return if x > 0.0 { "Infinity" } else { "-Infinity" }.to_string();
-    }
-    if x == 0.0 {
-        return "0".to_string();
-    }
-    let sign = if x < 0.0 { "-" } else { "" };
-    // `{:e}` yields the shortest round-trip digits, as ECMAScript requires.
-    let exp_form = format!("{:e}", x.abs());
-    let (mantissa, exponent) = exp_form.split_once('e').expect("{:e} always has an exponent");
-    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
-    let k = digits.len() as i32;
-    let n = exponent.parse::<i32>().expect("{:e} exponent is an integer") + 1;
-    let body = if k <= n && n <= 21 {
-        format!("{digits}{}", "0".repeat((n - k) as usize))
-    } else if 0 < n && n <= 21 {
-        format!("{}.{}", &digits[..n as usize], &digits[n as usize..])
-    } else if -6 < n && n <= 0 {
-        format!("0.{}{digits}", "0".repeat((-n) as usize))
-    } else {
-        let e = n - 1;
-        let e_sign = if e >= 0 { "+" } else { "-" };
-        if k == 1 {
-            format!("{digits}e{e_sign}{}", e.abs())
-        } else {
-            format!("{}.{}e{e_sign}{}", &digits[..1], &digits[1..], e.abs())
-        }
-    };
-    format!("{sign}{body}")
 }
 
 #[cfg(test)]

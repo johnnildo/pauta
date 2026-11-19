@@ -11,7 +11,7 @@
 //! DIVERGENCE: OSMD would consider two such equal non-enum values equal when matching
 //! custom chords; here `None` never matches.
 
-use crate::common::data_objects::point_f2d::js_number_to_string;
+use crate::common::js::js_number_to_string;
 use crate::common::data_objects::{AccidentalEnum, Pitch};
 use crate::musical_score::graphical::engraving_rules::EngravingRules;
 use crate::musical_score::interfaces::i_transpose_calculator::ITransposeCalculator;
