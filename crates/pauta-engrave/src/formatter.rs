@@ -233,7 +233,7 @@ impl Formatter {
         let voice = vf.add_voice(v);
         Voice::add_tickables(vf, voice, notes)?;
 
-        let beams = if params.auto_beam { Beam::apply_and_get_beams(vf, voice, None, None) } else { Vec::new() };
+        let beams = if params.auto_beam { Beam::apply_and_get_beams(vf, voice, None, None)? } else { Vec::new() };
 
         let mut formatter = Formatter::new();
         formatter.join_voices(vf, &[voice])?;
@@ -242,7 +242,7 @@ impl Formatter {
         vf[voice].set_stave(stave);
         Voice::draw(vf, voice, ctx, Some(stave))?;
         for beam in beams {
-            Beam::draw(vf, beam, ctx);
+            Beam::draw(vf, beam, ctx)?;
         }
 
         Voice::get_bounding_box(vf, voice)

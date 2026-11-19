@@ -147,7 +147,7 @@ impl GraceNote {
 
         let stem_x = note.get_stem_x(vf);
         let stem0_x = vf[beam_notes[0]].get_stem_x(vf);
-        let stem_y = beam.get_beam_y_to_draw() + ((stem_x - stem0_x) * beam_slope);
+        let stem_y = beam.get_beam_y_to_draw(vf) + ((stem_x - stem0_x) * beam_slope);
 
         SlashBBox {
             x1: stem_x - protrusion_stem_dx,
