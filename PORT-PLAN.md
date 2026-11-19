@@ -126,6 +126,10 @@ Chrome and writes `tests/golden/vexflow/<case>.json` (committed). Text calibrati
 - 18-Nov-2026: pauta-engrave notes and formatting: tickable, note, stemmablenote, stavenote,
   notehead, stem, modifier, modifiercontext, tickcontext, voice, formatter, dot, accidental,
   ghostnote, gracenote (the note). 64 golden cases (`tools/golden/cases/notes.mjs`), all matching.
+- 18-Nov-2026: pauta-engrave grace note groups, note sub-groups, clef notes, tab notes, bends,
+  vibratos, `Formatter.FormatAndDrawTab`; `get_semibrave_rest` builds a real NoteHead. 36 golden
+  cases (`tools/golden/cases/gracetab.mjs`), all matching; beamed and slurred grace notes wait in
+  `gracetab_pending.mjs` for beams and ties (goldens not generated yet).
 
 ## Known engrave mismatches
 
@@ -137,3 +141,10 @@ case mismatches. Divergences that no golden shows:
   `getAbsoluteX` first in JS (`Note::draw`, `Voice::draw`, `Voice::get_bounding_box`) format the
   real stave beforehand, so ids match in every VexFlow/OSMD flow; only a caller that reads a
   position of a note on a never-formatted stave and then adds stave modifiers would differ.
+- TabNote measures its frets with the stave's context (`stave.context` in JS), which is not stored:
+  `Note::set_stave_ctx`, `Voice::pre_format_ctx`, `Voice::get_bounding_box_ctx` and
+  `Formatter::{pre_format,format,format_to_stave}_ctx` take it. `Voice::draw` and `FormatAndDraw`
+  pass the context they draw with (JS uses the stave's own, the same one in VexFlow's and OSMD's
+  flows); `TabNote.reset` (from `setStemDirection` after `setStave`) does not re-measure, where JS
+  repeats the measuring calls with the same result.
+- GraceNoteGroup does not keep the slur it draws (`this.slur`; nothing reads it).

@@ -282,10 +282,16 @@ The note core (`note.rs`, `tickable.rs`, `stemmablenote.rs`, `stavenote.rs`, `no
   `Note::{x_shift, render_options, render_flag, flag, beam}`. Styles: `Note::set_style` (StaveNote
   styles heads and stem too), `StaveNote::{set_key_style, set_stem_style, set_flag_style,
   set_ledger_line_style}`.
-- **Not ported yet** (stubs with the signatures the core calls): `Beam::{post_format,
-  apply_and_get_beams, draw, ...}`, `Tuplet::{get_note_count, get_notes_occupied}`,
-  `GraceNoteGroup::get_grace_notes`, the `format`/`draw` of the other modifier kinds, TabNote and
-  ClefNote arms of the Note dispatch (`todo!()`), `Formatter::format_and_draw_tab`.
+- **Groups of notes as modifiers.** GraceNoteGroup and NoteSubGroup own a Formatter and a Voice
+  (in `Vf::voices`); their constructors take `&mut Vf` (`GraceNoteGroup::new(vf, &notes,
+  show_slur) -> vex::Result<Modifier>`). OSMD's `spacing` is `GraceNoteGroup::spacing`.
+- **Stave context.** Where JS reads `stave.context` (TabNote's `setStave` measures its frets), the
+  `*_ctx` variants take it: `Note::set_stave_ctx`, `Voice::pre_format_ctx`,
+  `Voice::get_bounding_box_ctx`, `Formatter::{pre_format,format,format_to_stave}_ctx`; the plain
+  fns are the stave without a context. The interpreter tracks staves `setContext` was called on.
+- **Not ported yet** (stubs with the signatures the core calls): `Beam::{new, post_format,
+  apply_and_get_beams, draw, ...}`, `StaveTie::{new, draw}`, `TabTie::new`,
+  `Tuplet::{get_note_count, get_notes_occupied}`, the `format`/`draw` of the other modifier kinds.
 
 ### Golden cases
 
