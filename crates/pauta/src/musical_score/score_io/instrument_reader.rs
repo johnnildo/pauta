@@ -236,7 +236,7 @@ impl InstrumentReader {
                     {
                         self.save_abstract_instruction_list(sheet, staves_len, true)?;
                     }
-                    if self.is_attributes_node_at_end_of_measure(sheet, &current_fraction)? {
+                    if self.is_attributes_node_at_end_of_measure(sheet, &current_fraction) {
                         self.save_clef_instruction_at_end_of_measure(sheet);
                     }
                     // there can be several, even if redundant (osmd #1041)
@@ -769,14 +769,9 @@ impl InstrumentReader {
     }
 
     /// The node-order test never matches (wrapper identity, as above), so only the
-    /// fraction test remains. Without an active rhythm OSMD throws a TypeError.
-    fn is_attributes_node_at_end_of_measure(
-        &self,
-        sheet: &MusicSheet,
-        current_fraction: &Fraction,
-    ) -> Result<bool, MeasureError> {
-        let rhythm = self.active_rhythm_fraction(sheet).ok_or("TypeError: Equals(undefined)")?;
-        Ok(current_fraction.equals(&rhythm))
+    /// fraction test remains (`Equals(undefined)` is false).
+    fn is_attributes_node_at_end_of_measure(&self, sheet: &MusicSheet, current_fraction: &Fraction) -> bool {
+        self.active_rhythm_fraction(sheet).is_some_and(|rhythm| current_fraction.equals(&rhythm))
     }
 
     fn get_note_duration_from_type_node(&self, xml_node: &IXmlElement) -> Result<Fraction, MeasureError> {
