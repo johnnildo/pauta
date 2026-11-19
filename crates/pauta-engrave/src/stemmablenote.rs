@@ -100,8 +100,14 @@ impl Note {
 
     /// `setStemDirection(direction)`.
     pub fn set_stem_direction(vf: &mut Vf, id: NoteId, direction: Option<f64>) -> vex::Result<()> {
+        Note::set_stem_direction_ctx(vf, id, direction, None)
+    }
+
+    /// `setStemDirection(direction)` on a note whose stave has the context `ctx` (JS
+    /// `stave.context`: a TabNote's `reset` measures its frets with it).
+    pub fn set_stem_direction_ctx(vf: &mut Vf, id: NoteId, direction: Option<f64>, ctx: Option<&mut dyn RenderContext>) -> vex::Result<()> {
         let (note, stave) = Note::split_mut(vf, id);
-        note.set_stem_direction_with(direction, stave)?;
+        note.set_stem_direction_with_ctx(direction, stave, ctx)?;
         if vf[id].pre_formatted {
             Note::pre_format(vf, id);
         }
@@ -111,6 +117,16 @@ impl Note {
     /// `setStemDirection` up to (not including) its final `preFormat`, given the note's stave
     /// (which `reset` reads). Constructors call it directly: a new note is not preformatted.
     pub fn set_stem_direction_with(&mut self, direction: Option<f64>, stave: Option<&Stave>) -> vex::Result<()> {
+        self.set_stem_direction_with_ctx(direction, stave, None)
+    }
+
+    /// `set_stem_direction_with` with the stave's context (see `set_stem_direction_ctx`).
+    pub fn set_stem_direction_with_ctx(
+        &mut self,
+        direction: Option<f64>,
+        stave: Option<&Stave>,
+        ctx: Option<&mut dyn RenderContext>,
+    ) -> vex::Result<()> {
         let direction = direction.filter(|&d| vex::truthy(d)).unwrap_or(Stem::UP);
         if direction != Stem::UP && direction != Stem::DOWN {
             return Err(RuntimeError::new("BadArgument", format!("Invalid stem direction: {}", vex::js_number_to_string(direction))));
@@ -127,7 +143,7 @@ impl Note {
             stem.set_options(up, down);
         }
 
-        self.reset_with(stave);
+        self.reset_with_ctx(stave, ctx);
         if self.flag.is_some() && self.render_flag {
             self.build_flag();
         }

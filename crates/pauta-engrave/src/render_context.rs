@@ -28,6 +28,11 @@ pub struct GroupAttributes {
 pub trait RenderContext {
     /// `setFont(family, size, weight)`; `weight` is `undefined` when `None`.
     fn set_font(&mut self, family: &str, size: f64, weight: Option<&str>);
+    /// `setFont(family, size, weight)` where `family` may be `undefined` (`None`; TabSlide's
+    /// font has none). SVGContext writes it as "undefined", which is what the default does.
+    fn set_font_opt(&mut self, family: Option<&str>, size: f64, weight: Option<&str>) {
+        self.set_font(family.unwrap_or("undefined"), size, weight);
+    }
     /// `setRawFont("10pt Arial")`.
     fn set_raw_font(&mut self, font: &str);
     fn set_fill_style(&mut self, style: &str);

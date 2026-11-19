@@ -195,14 +195,36 @@ impl Beam {
         stem_direction: Option<f64>,
         groups: Option<&[Fraction]>,
     ) -> vex::Result<Vec<BeamId>> {
+        Beam::apply_and_get_beams_ctx(vf, voice, stem_direction, groups, None)
+    }
+
+    /// `apply_and_get_beams` with the context of the notes' staves (see `generate_beams_ctx`).
+    pub fn apply_and_get_beams_ctx(
+        vf: &mut Vf,
+        voice: VoiceId,
+        stem_direction: Option<f64>,
+        groups: Option<&[Fraction]>,
+        ctx: Option<&mut dyn RenderContext>,
+    ) -> vex::Result<Vec<BeamId>> {
         let notes = vf[voice].get_tickables().to_vec();
         let config = BeamConfig { groups: groups.map(<[Fraction]>::to_vec).unwrap_or_default(), stem_direction, ..BeamConfig::default() };
-        Beam::generate_beams(vf, &notes, config)
+        Beam::generate_beams_ctx(vf, &notes, config, ctx)
     }
 
     /// `Beam.generateBeams(notes, config)`: groups the notes by `config.groups`, sets their stem
     /// directions, beams each group and re-places the tuplets among them.
-    pub fn generate_beams(vf: &mut Vf, notes: &[NoteId], mut config: BeamConfig) -> vex::Result<Vec<BeamId>> {
+    pub fn generate_beams(vf: &mut Vf, notes: &[NoteId], config: BeamConfig) -> vex::Result<Vec<BeamId>> {
+        Beam::generate_beams_ctx(vf, notes, config, None)
+    }
+
+    /// `generate_beams` for notes whose staves have the context `ctx` (JS `stave.context`, which
+    /// a TabNote measures its frets with again when its stem direction is set).
+    pub fn generate_beams_ctx(
+        vf: &mut Vf,
+        notes: &[NoteId],
+        mut config: BeamConfig,
+        mut ctx: Option<&mut dyn RenderContext>,
+    ) -> vex::Result<Vec<BeamId>> {
         if config.groups.is_empty() {
             config.groups = vec![Fraction::new(2.0, 8.0)];
         }
@@ -314,7 +336,7 @@ impl Beam {
                 calculate_stem_direction(vf, group)
             };
             for &note in group {
-                Note::set_stem_direction(vf, note, Some(stem_direction))?;
+                Note::set_stem_direction_ctx(vf, note, Some(stem_direction), ctx.as_mut().map(|c| &mut **c as &mut dyn RenderContext))?;
             }
         }
 
@@ -372,6 +394,12 @@ impl Beam {
     /// (setting their stem direction first with `auto_stem`).
     #[allow(clippy::new_ret_no_self)]
     pub fn new(vf: &mut Vf, notes: &[NoteId], auto_stem: bool) -> vex::Result<BeamId> {
+        Beam::new_ctx(vf, notes, auto_stem, None)
+    }
+
+    /// `new Beam(notes, auto_stem)` on notes whose staves have the context `ctx` (see
+    /// `generate_beams_ctx`).
+    pub fn new_ctx(vf: &mut Vf, notes: &[NoteId], auto_stem: bool, mut ctx: Option<&mut dyn RenderContext>) -> vex::Result<BeamId> {
         let element = Element::with_type("Beam");
         if notes.len() == 1 {
             return Err(RuntimeError::new("BadArguments", "Too few notes for beam."));
@@ -414,7 +442,7 @@ impl Beam {
 
         for &note in notes {
             if auto_stem {
-                Note::set_stem_direction(vf, note, Some(stem_direction))?;
+                Note::set_stem_direction_ctx(vf, note, Some(stem_direction), ctx.as_mut().map(|c| &mut **c as &mut dyn RenderContext))?;
                 vf[id].stem_direction = stem_direction;
             }
             vf[note].set_beam(Some(id));

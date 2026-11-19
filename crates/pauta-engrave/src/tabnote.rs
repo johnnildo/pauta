@@ -229,10 +229,11 @@ impl TabNote {
         Ok(note)
     }
 
-    /// `reset()`: puts the note on its stave again.
-    pub fn reset(note: &mut Note, stave: Option<&Stave>) {
+    /// `reset()`: puts the note on its stave again (measuring the frets again with the stave's
+    /// context, if it has one).
+    pub fn reset(note: &mut Note, stave: Option<&Stave>, ctx: Option<&mut dyn RenderContext>) {
         if let (Some(stave), Some(id)) = (stave, note.stave) {
-            TabNote::set_stave_with(note, id, stave, None);
+            TabNote::set_stave_with(note, id, stave, ctx);
         }
     }
 

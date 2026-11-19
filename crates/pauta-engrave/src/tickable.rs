@@ -7,6 +7,7 @@ use crate::ghostnote::GhostNote;
 use crate::modifiercontext::ModifierContext;
 use crate::note::{FormatterMetrics, Note, NoteKind};
 use crate::notehead::NoteHead;
+use crate::render_context::RenderContext;
 use crate::stavenote::StaveNote;
 use crate::tables;
 use crate::vf::{ModifierContextId, NoteId, TupletId, Vf};
@@ -20,9 +21,15 @@ impl Note {
 
     /// `reset()` given the note's stave.
     pub fn reset_with(&mut self, stave: Option<&crate::stave::Stave>) {
+        self.reset_with_ctx(stave, None);
+    }
+
+    /// `reset()` given the note's stave and (JS `stave.context`, which TabNote re-measures
+    /// its frets with) the stave's context.
+    pub fn reset_with_ctx(&mut self, stave: Option<&crate::stave::Stave>, ctx: Option<&mut dyn RenderContext>) {
         match self.kind {
             NoteKind::Stave(_) => StaveNote::reset(self, stave),
-            NoteKind::Tab(_) => crate::tabnote::TabNote::reset(self, stave),
+            NoteKind::Tab(_) => crate::tabnote::TabNote::reset(self, stave, ctx),
             _ => {}
         }
     }

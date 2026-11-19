@@ -91,6 +91,20 @@ pub struct Env {
     pub staves_with_context: HashSet<StaveId>,
 }
 
+impl Env {
+    /// Whether JS would find a `stave.context` for these notes: one of their staves had
+    /// `setContext` called.
+    pub fn notes_have_ctx(&self, notes: &[NoteId]) -> bool {
+        notes.iter().any(|&n| self.vf[n].stave.is_some_and(|s| self.staves_with_context.contains(&s)))
+    }
+
+    /// The arena and, if `has_ctx`, the context (for the `*_ctx` fns of the port).
+    pub fn vf_and_ctx(&mut self, has_ctx: bool) -> (&mut Vf, Option<&mut dyn pauta_engrave::render_context::RenderContext>) {
+        let Env { vf, ctx, .. } = self;
+        (vf, if has_ctx { Some(ctx) } else { None })
+    }
+}
+
 pub type Construct = fn(&mut Env, &str, &[Val]) -> Option<OpResult>;
 pub type Method = fn(&mut Env, &Val, &str, &[Val]) -> Option<OpResult>;
 pub type Getter = fn(&mut Env, &Val, &str) -> Option<OpResult>;

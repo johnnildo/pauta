@@ -291,8 +291,10 @@ The note core (`note.rs`, `tickable.rs`, `stemmablenote.rs`, `stavenote.rs`, `no
   show_slur) -> vex::Result<Modifier>`). OSMD's `spacing` is `GraceNoteGroup::spacing`.
 - **Stave context.** Where JS reads `stave.context` (TabNote's `setStave` measures its frets), the
   `*_ctx` variants take it: `Note::set_stave_ctx`, `Voice::pre_format_ctx`,
-  `Voice::get_bounding_box_ctx`, `Formatter::{pre_format,format,format_to_stave}_ctx`; the plain
-  fns are the stave without a context. The interpreter tracks staves `setContext` was called on.
+  `Voice::get_bounding_box_ctx`, `Formatter::{pre_format,format,format_to_stave}_ctx`, and for
+  `setStemDirection` (whose `reset` measures again) `Note::set_stem_direction_ctx` and
+  `Beam::{new,generate_beams,apply_and_get_beams}_ctx`; the plain fns are the stave without a
+  context. The interpreter tracks staves `setContext` was called on.
 
 ### Golden cases
 

@@ -9,7 +9,7 @@ use pauta_engrave::curve::{ControlPoint, Curve, CurvePosition, CurveRenderOption
 use pauta_engrave::element::ElementStyle;
 use pauta_engrave::fraction::Fraction;
 use pauta_engrave::pedalmarking::{PedalMarking, PedalStyle};
-use pauta_engrave::stavetie::{StaveTie, TieFont, TieNotes};
+use pauta_engrave::stavetie::{StaveTie, TieFont, TieKind, TieNotes};
 use pauta_engrave::tabslide::TabSlide;
 use pauta_engrave::tabtie::TabTie;
 use pauta_engrave::textbracket::{TextBracket, TextBracketPosition, TextBracketStop};
@@ -243,7 +243,11 @@ pub fn construct(env: &mut Env, cls: &str, args: &[Val]) -> Option<OpResult> {
     let a = |i| arg(args, i);
     let r = (|| -> OpResult {
         Ok(match cls {
-            "Beam" => Val::Beam(Beam::new(&mut env.vf, &note_ids(&a(0))?, truthy(&a(1)))?),
+            "Beam" => {
+                let notes = note_ids(&a(0))?;
+                let (vf, ctx) = env.vf_and_ctx(env.notes_have_ctx(&notes));
+                Val::Beam(Beam::new_ctx(vf, &notes, truthy(&a(1)), ctx)?)
+            }
             "Tuplet" => {
                 let notes = match a(0) {
                     Val::Undefined | Val::Null => Vec::new(),
@@ -291,17 +295,23 @@ fn pedal_notes(v: &Val) -> Result<Vec<Option<NoteId>>, OpError> {
 fn static_call(env: &mut Env, class: &str, method: &str, args: &[Val]) -> Option<OpResult> {
     let a = |i| arg(args, i);
     let r = (|| -> OpResult {
-        let vf = &mut env.vf;
         let beams = |b: Vec<_>| Val::Arr(b.into_iter().map(Val::Beam).collect());
         Ok(match (class, method) {
-            ("Beam", "generateBeams") => beams(Beam::generate_beams(vf, &note_ids(&a(0))?, beam_config(&a(1))?)?),
+            ("Beam", "generateBeams") => {
+                let notes = note_ids(&a(0))?;
+                let config = beam_config(&a(1))?;
+                let (vf, ctx) = env.vf_and_ctx(env.notes_have_ctx(&notes));
+                beams(Beam::generate_beams_ctx(vf, &notes, config, ctx)?)
+            }
             ("Beam", "applyAndGetBeams") => {
                 let Val::Voice(v) = a(0) else { return unsupported("applyAndGetBeams voice") };
                 let groups = match a(2) {
                     Val::Undefined | Val::Null => None,
                     g => Some(fractions(&g)?),
                 };
-                beams(Beam::apply_and_get_beams(vf, v, a(1).opt_num()?, groups.as_deref())?)
+                let has_ctx = env.notes_have_ctx(env.vf[v].get_tickables());
+                let (vf, ctx) = env.vf_and_ctx(has_ctx);
+                beams(Beam::apply_and_get_beams_ctx(vf, v, a(1).opt_num()?, groups.as_deref(), ctx)?)
             }
             ("Beam", "getDefaultBeamGroups") => Val::Arr(
                 Beam::get_default_beam_groups(a(0).opt_str()?).into_iter().map(|f| super::note_ops::host("Fraction", f)).collect(),
@@ -531,6 +541,10 @@ pub fn get(env: &mut Env, this: &Val, path: &str) -> Option<OpResult> {
                     "render_options.cp1" => num(ro.cp1),
                     "render_options.cp2" => num(ro.cp2),
                     "render_options.y_shift" => num(ro.y_shift),
+                    "slide_direction" => match t.kind {
+                        TieKind::Slide { slide_direction } => num(slide_direction),
+                        _ => Val::Undefined,
+                    },
                     _ => return unsupported(format!("{class}.{path} (get)")),
                 }
             }

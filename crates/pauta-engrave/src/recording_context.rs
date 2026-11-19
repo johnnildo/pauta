@@ -93,6 +93,10 @@ impl RenderContext for RecordingContext {
         self.log("setFont", vec![family.into(), size.into(), weight.into()]);
         self.font.set_font(family, size, weight);
     }
+    fn set_font_opt(&mut self, family: Option<&str>, size: f64, weight: Option<&str>) {
+        self.log("setFont", vec![family.into(), size.into(), weight.into()]);
+        self.font.set_font(family.unwrap_or("undefined"), size, weight);
+    }
     fn set_raw_font(&mut self, font: &str) {
         self.log("setRawFont", vec![font.into()]);
         self.font.set_raw_font(font);

@@ -150,8 +150,8 @@ case mismatches. Divergences that no golden shows:
   point directly (`tremolo.rs`). Nothing calls `setPosition` on a Tremolo.
 - TabNote measures its frets with the stave's context (`stave.context` in JS), which is not stored:
   `Note::set_stave_ctx`, `Voice::pre_format_ctx`, `Voice::get_bounding_box_ctx` and
-  `Formatter::{pre_format,format,format_to_stave}_ctx` take it. `Voice::draw` and `FormatAndDraw`
-  pass the context they draw with (JS uses the stave's own, the same one in VexFlow's and OSMD's
-  flows); `TabNote.reset` (from `setStemDirection` after `setStave`) does not re-measure, where JS
-  repeats the measuring calls with the same result.
+  `Formatter::{pre_format,format,format_to_stave}_ctx` take it, as do `Note::set_stem_direction_ctx`
+  and `Beam::{new,generate_beams,apply_and_get_beams}_ctx` (a TabNote's `reset` measures again).
+  `Voice::draw` and `FormatAndDraw` pass the context they draw with (JS uses the stave's own, the
+  same one in VexFlow's and OSMD's flows); the plain fns measure nothing.
 - GraceNoteGroup does not keep the slur it draws (`this.slur`; nothing reads it).

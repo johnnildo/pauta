@@ -235,9 +235,7 @@ impl StaveTie {
         let note = self.first_note.or(self.last_note).expect("checked by setNotes");
         let stave = &vf[vf[note].stave.expect("stavetie.js renderText: the note has no stave")];
         ctx.save();
-        // DIVERGENCE: an `undefined` family (TabSlide) is passed as "undefined", which SVG
-        // writes for it; the JS call itself has `undefined`.
-        ctx.set_font(self.font.family.as_deref().unwrap_or("undefined"), self.font.size, Some(&self.font.style));
+        ctx.set_font_opt(self.font.family.as_deref(), self.font.size, Some(&self.font.style));
         ctx.fill_text(text, center_x + self.render_options.text_shift_x, stave.get_y_for_top_text(f64::NAN) - 1.0);
         ctx.restore();
     }

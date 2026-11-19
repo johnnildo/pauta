@@ -181,6 +181,7 @@ pub fn set(env: &mut Env, this: &Val, path: &str, v: &Val) -> Option<Result<(), 
             (ModifierKind::Articulation(a), "breathMarkDistance") => a.breath_mark_distance = v.num()?,
             (ModifierKind::Tremolo(t), "extra_stroke_scale") => t.extra_stroke_scale = v.num()?,
             (ModifierKind::Tremolo(t), "y_spacing_scale") => t.y_spacing_scale = v.num()?,
+            (ModifierKind::Tremolo(t), "y_offset_for_beam") => t.y_offset_for_beam = v.num()?,
             (ModifierKind::StringNumber(s), "radius") => s.radius = v.num()?,
             _ => return Err(OpError::Unsupported(String::new())),
         }

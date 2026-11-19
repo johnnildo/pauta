@@ -389,7 +389,10 @@ fn note_call(env: &mut Env, id: NoteId, method: &str, args: &[Val]) -> OpResult 
         "getStemStyle" => return Ok(style_val(StaveNote::get_stem_style(&vf[id]))),
         "setFlagStyle" => StaveNote::set_flag_style(&mut vf[id], style(&a(0))?),
         "setLedgerLineStyle" => StaveNote::set_ledger_line_style(&mut vf[id], style(&a(0))?),
-        "setStemDirection" => Note::set_stem_direction(vf, id, a(0).opt_num()?)?,
+        "setStemDirection" => {
+            let (vf, ctx) = env.vf_and_ctx(env.notes_have_ctx(&[id]));
+            Note::set_stem_direction_ctx(vf, id, a(0).opt_num()?, ctx)?
+        }
         "getStemDirection" => return Ok(num(vf[id].get_stem_direction())),
         "setStemLength" => {
             vf[id].set_stem_length(a(0).num()?);
