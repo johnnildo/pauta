@@ -3,10 +3,12 @@
 //!
 //! A plain struct owned by the caller; `stave` is the id `setStave` was given.
 
-use std::cell::Cell;
+use std::cell::RefCell;
 
 use crate::element::Element;
 use crate::glyph::Glyph;
+use crate::note::NoteKind;
+use crate::notehead::{NoteHead, NoteHeadOptions};
 use crate::render_context::RenderContext;
 use crate::stavemodifier::{Position, StaveModifierKind};
 use crate::tables;
@@ -66,40 +68,38 @@ pub struct Xs {
 }
 
 /// What `get_semibrave_rest()` caches: metrics of a whole-rest NoteHead.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SemibraveRest {
     pub glyph_font_scale: f64,
-    pub glyph_code: &'static str,
+    pub glyph_code: String,
     pub width: f64,
 }
 
 thread_local! {
     /// The module-level cache of multimeasurerest.js: only the first call builds the NoteHead,
     /// so only it draws Element ids.
-    static SEMIBRAVE_REST: Cell<Option<SemibraveRest>> = const { Cell::new(None) };
+    static SEMIBRAVE_REST: RefCell<Option<SemibraveRest>> = const { RefCell::new(None) };
 }
 
 /// `get_semibrave_rest()`: `new NoteHead({ duration: 'w', note_type: 'r' })` read for its glyph
 /// scale, code and width.
-///
-/// TODO(port): build a `notehead::NoteHead` once notehead.js is ported. Until then this draws
-/// the same two Element ids its constructor does (the NoteHead, then the Glyph that
-/// `getWidth` builds) and reads the same tables.
 pub fn get_semibrave_rest() -> SemibraveRest {
-    if let Some(r) = SEMIBRAVE_REST.with(Cell::get) {
+    if let Some(r) = SEMIBRAVE_REST.with(|c| c.borrow().clone()) {
         return r;
     }
-    let _notehead_id = Element::new_id();
-    let glyph = tables::get_glyph_props("w", Some("r"))
-        .expect("whole rest duration")
-        .expect("whole rest glyph");
-    let glyph_font_scale = tables::DEFAULT_NOTATION_FONT_SCALE;
+    let notehead = NoteHead::new(NoteHeadOptions {
+        duration: "w".to_string(),
+        note_type: Some("r".to_string()),
+        ..NoteHeadOptions::default()
+    })
+    .expect("multimeasurerest.js: whole rest note head");
+    let NoteKind::NoteHead(head) = &notehead.kind else { unreachable!("NoteHead::new builds a NoteHead") };
     let r = SemibraveRest {
-        glyph_font_scale,
-        glyph_code: glyph.code_head.expect("whole rest code_head"),
-        width: glyph.get_width(Some(glyph_font_scale)),
+        glyph_font_scale: notehead.render_options.glyph_font_scale.unwrap_or(f64::NAN),
+        glyph_code: head.glyph_code.clone(),
+        width: notehead.width,
     };
-    SEMIBRAVE_REST.with(|c| c.set(Some(r)));
+    SEMIBRAVE_REST.with(|c| *c.borrow_mut() = Some(r.clone()));
     r
 }
 
@@ -220,7 +220,7 @@ impl MultiMeasureRest {
         }
         let mut i = 0.0;
         while i < n1 {
-            Glyph::render_glyph(ctx, x, y_top, self.render_options.semibrave_rest_glyph_scale, semibrave_rest.glyph_code);
+            Glyph::render_glyph(ctx, x, y_top, self.render_options.semibrave_rest_glyph_scale, &semibrave_rest.glyph_code);
             x += glyph1_width + spacing;
             i += 1.0;
         }
