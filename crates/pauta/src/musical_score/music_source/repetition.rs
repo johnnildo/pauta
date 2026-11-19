@@ -97,11 +97,12 @@ impl Repetition {
         }
     }
 
-    /// Measure index to jump to in this iteration (1-based), -1 for none.
+    /// Measure index to jump to in this iteration (1-based), -1 for none; -2 (Fine) ends the
+    /// piece.
     pub fn get_forward_jump_target_for_iteration(&self, iteration: usize) -> i64 {
         let ending_index = iteration.checked_sub(1).and_then(|i| self.repetiton_iteration_order.get(i));
-        match ending_index.and_then(|&e| self.ending_part(e as i64)) {
-            Some(part) => part.part.start_index() as i64,
+        match ending_index.filter(|e| e.fract() == 0.0).and_then(|&e| self.ending_part(e as i64)) {
+            Some(part) => part.part.start_index(),
             None => -1,
         }
     }
@@ -110,7 +111,7 @@ impl Repetition {
         self.start_index(sheet)
     }
 
-    pub fn set_endings_start_index(&mut self, ending_numbers: &[i64], start_index: usize) {
+    pub fn set_endings_start_index(&mut self, ending_numbers: &[i64], start_index: i64) {
         let part = RepetitionEndingPart::new(SourceMusicPart::new(Some(start_index), Some(start_index)));
         self.ending_parts.push(part);
         let ix = self.ending_parts.len() - 1;
@@ -123,7 +124,7 @@ impl Repetition {
         }
     }
 
-    pub fn set_ending_start_index(&mut self, ending_number: i64, start_index: usize) {
+    pub fn set_ending_start_index(&mut self, ending_number: i64, start_index: i64) {
         let part = RepetitionEndingPart::new(SourceMusicPart::new(Some(start_index), Some(start_index)));
         self.ending_parts.push(part);
         let ix = self.ending_parts.len() - 1;
@@ -134,7 +135,7 @@ impl Repetition {
         }
     }
 
-    pub fn set_ending_end_index(&mut self, ending_number: i64, end_index: usize) {
+    pub fn set_ending_end_index(&mut self, ending_number: i64, end_index: i64) {
         if let Some(&ix) = self.ending_index_dict.get(&ending_number) {
             self.ending_parts[ix].part.set_end_index(end_index);
         }
@@ -162,11 +163,11 @@ impl Repetition {
 
     pub fn end_index(&self, sheet: &MusicSheet) -> usize {
         let Some(&last) = self.backward_jump_instructions.last() else { return self.start_index(sheet) };
-        let mut result = sheet.repetition_instruction(last).measure_index;
-        if let Some(part) = self.ending_part(self.number_of_endings as i64) {
-            result = result.max(part.part.end_index());
+        let result = sheet.repetition_instruction(last).measure_index;
+        match self.ending_part(self.number_of_endings as i64) {
+            Some(part) => usize::try_from(part.part.end_index()).map_or(result, |end| end.max(result)),
+            None => result,
         }
-        result
     }
 
     /// OSMD indexes the measure's containers by staff index and counts verses with
@@ -176,11 +177,11 @@ impl Repetition {
     }
 
     pub fn first_source_measure_number(&self, sheet: &MusicSheet) -> usize {
-        sheet.source_measures[self.base.start_index.expect("PartListEntry.startIndex")].measure_number
+        sheet.source_measure(self.base.get_first_source_measure().expect("PartListEntry.startIndex")).measure_number
     }
 
     pub fn last_source_measure_number(&self, sheet: &MusicSheet) -> usize {
-        sheet.source_measures[self.base.end_index.expect("PartListEntry.endIndex")].measure_number
+        sheet.source_measure(self.base.get_last_source_measure().expect("PartListEntry.endIndex")).measure_number
     }
 
     pub fn covers_identical_measures(&self, sheet: &MusicSheet, other: &Repetition) -> bool {

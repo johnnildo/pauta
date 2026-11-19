@@ -12,34 +12,35 @@ pub struct SourceMusicPart {
 }
 
 impl SourceMusicPart {
-    pub fn new(start_index: Option<usize>, end_index: Option<usize>) -> Self {
+    pub fn new(start_index: Option<i64>, end_index: Option<i64>) -> Self {
         SourceMusicPart {
             base: PartListEntry { start_index, end_index, ..Default::default() },
             parent_repetition: None,
         }
     }
 
-    pub fn measures_count(&self) -> usize {
-        self.end_index() + 1 - self.start_index()
+    pub fn measures_count(&self) -> i64 {
+        self.end_index() - self.start_index() + 1
     }
 
-    pub fn start_index(&self) -> usize {
+    pub fn start_index(&self) -> i64 {
         self.base.start_index.expect("SourceMusicPart.StartIndex")
     }
 
-    pub fn end_index(&self) -> usize {
+    pub fn end_index(&self) -> i64 {
         self.base.end_index.expect("SourceMusicPart.EndIndex")
     }
 
     pub fn absolute_timestamp(&self, sheet: &MusicSheet) -> Fraction {
-        Fraction::create_from_fraction(&sheet.source_measures[self.start_index()].absolute_timestamp)
+        let start = usize::try_from(self.start_index()).expect("SourceMusicPart.AbsoluteTimestamp: no measure");
+        Fraction::create_from_fraction(&sheet.source_measures[start].absolute_timestamp)
     }
 
-    pub fn set_start_index(&mut self, start_index: usize) {
+    pub fn set_start_index(&mut self, start_index: i64) {
         self.base.start_index = Some(start_index);
     }
 
-    pub fn set_end_index(&mut self, index: usize) {
+    pub fn set_end_index(&mut self, index: i64) {
         self.base.end_index = Some(index);
     }
 }
