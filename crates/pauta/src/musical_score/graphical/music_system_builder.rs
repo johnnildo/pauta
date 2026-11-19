@@ -584,7 +584,9 @@ impl MusicSystemBuilder {
         }
         let mut total_begin_instruction_length_x: f64 = 0.0;
         let source_measure = g[measures[0]].parent_source_measure.expect("measure without parentSourceMeasure");
+        let mut staves = Vec::new();
         for (idx, &measure) in measures.iter().enumerate() {
+            staves.push(GraphicalMeasure::get_vf_stave(g, measure));
             let staff_index = self.visible_staff_indices[idx];
             let begin_instructions_staff_entry = g.sheet.source_measures[source_measure.ix()]
                 .first_instructions_staff_entries
@@ -601,7 +603,8 @@ impl MusicSystemBuilder {
             );
             total_begin_instruction_length_x = js_max(total_begin_instruction_length_x, begin_instruction_length_x);
         }
-        // PHASE B: staves[0].formatBegModifiers(staves) over the measures' VF staves (x-aligns the begin modifiers).
+        // x-aligns the begin modifiers (e.g. time signatures of transposing instruments)
+        pauta_engrave::stave::Stave::format_beg_modifiers(&mut g.vf, &staves);
         total_begin_instruction_length_x
     }
 
