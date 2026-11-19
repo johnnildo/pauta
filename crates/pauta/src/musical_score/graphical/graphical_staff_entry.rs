@@ -73,3 +73,107 @@ impl GraphicalStaffEntry {
         ix
     }
 }
+
+// Ported by fork C for GraphicalSlur/GraphicalGlissando (the owner, fork A, may replace these).
+impl GraphicalStaffEntry {
+    pub fn get_absolute_timestamp(g: &GraphicalMusicSheet, this: GraphicalStaffEntryIx) -> Fraction {
+        let measure = g[g[this].parent_measure].parent_source_measure.expect("measure without source measure");
+        let mut result = g.sheet.source_measures[measure.ix()].absolute_timestamp;
+        if let Some(rel) = g[this].rel_in_measure_timestamp {
+            result.add(&rel);
+        }
+        result
+    }
+
+    /// The graphical note of a (slur-starting) note that also ends a tie.
+    pub fn find_end_tie_graphical_note_from_note_with_starting_slur(
+        g: &GraphicalMusicSheet,
+        this: GraphicalStaffEntryIx,
+        tie_note: Option<crate::musical_score::ix::NoteIx>,
+        slur: crate::musical_score::ix::SlurIx,
+    ) -> Option<GraphicalNoteIx> {
+        let tie_note = tie_note?;
+        let tie_ve = g.sheet.note(tie_note).voice_entry;
+        for &gve in &g[this].graphical_voice_entries {
+            if g[gve].parent_voice_entry != tie_ve {
+                continue;
+            }
+            for &gn in &g[gve].notes {
+                let note = g.sheet.note(g[gn].source_note);
+                if note.tie.is_some() && note.slurs.contains(&slur) {
+                    return Some(gn);
+                }
+            }
+        }
+        None
+    }
+
+    pub fn find_graphical_note_from_grace_note(
+        g: &GraphicalMusicSheet,
+        this: GraphicalStaffEntryIx,
+        grace_note: Option<crate::musical_score::ix::NoteIx>,
+    ) -> Option<GraphicalNoteIx> {
+        let grace_note = grace_note?;
+        let ve = g.sheet.note(grace_note).voice_entry;
+        for &gve in &g[this].graphical_voice_entries {
+            if g[gve].parent_voice_entry != ve {
+                continue;
+            }
+            for &gn in &g[gve].notes {
+                if g[gn].source_note == grace_note {
+                    return Some(gn);
+                }
+            }
+        }
+        None
+    }
+
+    pub fn find_graphical_note_from_note(
+        g: &GraphicalMusicSheet,
+        this: GraphicalStaffEntryIx,
+        note: Option<crate::musical_score::ix::NoteIx>,
+    ) -> Option<GraphicalNoteIx> {
+        let note = note?;
+        let ve = g.sheet.note(note).voice_entry;
+        for &gve in &g[this].graphical_voice_entries {
+            if g[gve].parent_voice_entry != ve {
+                continue;
+            }
+            for &gn in &g[gve].notes {
+                if g[gn].source_note == note
+                    && Self::get_absolute_timestamp(g, this).equals(&g.sheet.note(note).get_absolute_timestamp(&g.sheet))
+                {
+                    return Some(gn);
+                }
+            }
+        }
+        None
+    }
+
+    /// NaN where OSMD returns `undefined`.
+    pub fn get_skyline_min(g: &GraphicalMusicSheet, this: GraphicalStaffEntryIx) -> f64 {
+        let Some(staff_line) = g[g[this].parent_measure].parent_staff_line else { return f64::NAN };
+        let (start, end) = Self::get_absolute_start_and_end(g, this);
+        crate::musical_score::graphical::sky_bottom_line_calculator::SkyBottomLineCalculator::get_sky_line_min_in_range(
+            g, staff_line, start, end,
+        )
+    }
+
+    /// NaN where OSMD returns `undefined`.
+    pub fn get_bottomline_max(g: &GraphicalMusicSheet, this: GraphicalStaffEntryIx) -> f64 {
+        let Some(staff_line) = g[g[this].parent_measure].parent_staff_line else { return f64::NAN };
+        let (start, end) = Self::get_absolute_start_and_end(g, this);
+        crate::musical_score::graphical::sky_bottom_line_calculator::SkyBottomLineCalculator::get_bottom_line_max_in_range(
+            g, staff_line, start, end,
+        )
+    }
+
+    pub fn get_absolute_start_and_end(g: &GraphicalMusicSheet, this: GraphicalStaffEntryIx) -> (f64, f64) {
+        let bb = &g.boxes[g[this].position_and_shape];
+        let staff_line = g[g[this].parent_measure].parent_staff_line.expect("measure without staff line");
+        let mut start = bb.absolute_position().x;
+        start -= g.boxes[g[staff_line].position_and_shape].absolute_position().x;
+        let end = start + bb.size().width;
+        (start, end)
+    }
+}

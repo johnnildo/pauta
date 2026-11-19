@@ -116,3 +116,24 @@ impl GraphicalMeasure {
         ix
     }
 }
+
+// Ported by fork C for GraphicalSlur (the owner, fork A, may replace this).
+impl GraphicalMeasure {
+    /// Whether the measure's staff entries hold voice entries of more than one voice.
+    pub fn has_multiple_voices(g: &GraphicalMusicSheet, this: GraphicalMeasureIx) -> bool {
+        if g[this].staff_entries.is_empty() {
+            return false;
+        }
+        let mut voices = Vec::new();
+        for &se in &g[this].staff_entries {
+            let sse = g[se].source_staff_entry.expect("staff entry without source staff entry");
+            for &ve in &g.sheet.source_staff_entry(sse).voice_entries {
+                let voice = g.sheet.voice_entry(ve).parent_voice;
+                if !voices.contains(&voice) {
+                    voices.push(voice);
+                }
+            }
+        }
+        voices.len() > 1
+    }
+}
