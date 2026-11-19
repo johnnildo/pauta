@@ -308,9 +308,9 @@ impl OpenSheetMusicDisplay {
         let text_measurer = self.text_measurer.take().unwrap_or_else(|| Box::new(PendingTextMeasurer));
         // `new VexFlowMusicSheetCalculator(rules)`, `new GraphicalMusicSheet(sheet, calc)`
         // PHASE B: VexFlowMusicSheetCalculator's constructor sets MusicSheetCalculator.TextMeasurer
-        let calculator = MusicSheetCalculator::default();
+        let mut calculator = MusicSheetCalculator::default();
         let mut g = GraphicalMusicSheet::new(sheet, text_measurer);
-        // WAVE2: calculator.initialize(&mut g);
+        calculator.initialize(&mut g);
         if self.drawing_parameters.draw_cursors {
             for cursor in &mut self.cursors {
                 cursor.init_with_graphic(&mut g, self.zoom);

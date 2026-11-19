@@ -238,8 +238,7 @@ impl GraphicalMusicSheet {
 
     /// `reCalculate`: OSMD's `this.calculator.calculate()`.
     pub fn re_calculate(&mut self, calculator: &mut MusicSheetCalculator) {
-        let _ = calculator;
-        // WAVE2: calculator.calculate(self);
+        calculator.calculate(self);
     }
 
     pub fn enforce_redraw_of_music_systems(&mut self) {
@@ -1152,10 +1151,14 @@ pub(crate) mod test_support {
 
     /// A graphical sheet over a sheet read from MusicXML (by M1's `OpenSheetMusicDisplay::load`).
     pub fn graphical_sheet_from_musicxml(xml: &str) -> GraphicalMusicSheet {
-        use crate::open_sheet_music_display::{LoadContent, OpenSheetMusicDisplay};
-        let mut osmd = OpenSheetMusicDisplay::new();
-        osmd.load(LoadContent::Str(xml), "Untitled Score").expect("test MusicXML loads");
-        GraphicalMusicSheet::new(osmd.sheet().expect("sheet").clone(), Box::new(HalfWidthTextMeasurer))
+        // the reader only: OSMD's load() would also run the calculator's initialize on the sheet
+        use crate::common::file_io::IXmlElement;
+        use crate::musical_score::score_io::music_sheet_reader::MusicSheetReader;
+        use crate::musical_score::score_io::music_symbol_modules::tempos_calculator::TemposCalculator;
+        let root = IXmlElement::parse_document(xml.trim()).expect("test MusicXML parses");
+        let mut reader = MusicSheetReader::new(vec![Box::new(TemposCalculator)], crate::musical_score::graphical::EngravingRules::default());
+        let sheet = reader.create_music_sheet(&root, "Untitled Score").expect("test MusicXML loads");
+        GraphicalMusicSheet::new(sheet, Box::new(HalfWidthTextMeasurer))
     }
 
     /// A sheet with one instrument and its staff (`StaffIx(0)`, which `StaffLine::create`

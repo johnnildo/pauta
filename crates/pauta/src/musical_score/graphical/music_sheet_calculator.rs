@@ -1955,8 +1955,8 @@ impl MusicSheetCalculator {
             if g.sheet.rules.compact_mode {
                 text_alignment = TextAlignmentEnum::LeftBottom;
             }
-            // `new Label(undefined)` would throw in setLabelPositionAndShapeBorders
-            let text = entry.label.clone().expect("tempo expression entry without label");
+            // metronome marks have no label: `new Label(undefined)` takes the default text ""
+            let text = entry.label.clone().unwrap_or_default();
             let base = entry.expression.base(&g.sheet).base.clone();
             let (height, spacing) = (g.sheet.rules.unknown_text_height, g.sheet.rules.tempo_y_spacing);
             let graph_label = self.calculate_label(
@@ -3516,8 +3516,22 @@ mod part2 {
             }
         }
 
-        pub fn calculate_sky_bottom_lines(&mut self, _g: &mut GraphicalMusicSheet) {
-            // PHASE B: VexFlowMusicSheetCalculator.calculateSkyBottomLines (empty in the base class)
+        pub fn calculate_sky_bottom_lines(&mut self, g: &mut GraphicalMusicSheet) {
+            // PHASE B: VexFlowMusicSheetCalculator.calculateSkyBottomLines (empty in the base class):
+            // sample the drawn measures through SkyBottomLineCanvas (SkyBottomLineCalculator::
+            // calculate_lines or SkyBottomLineBatchCalculator). Until then every staff line gets the
+            // lines of an empty staff, so the layout passes after it can run.
+            let staff_lines: Vec<StaffLineIx> =
+                self.music_systems.iter().flat_map(|&s| g[s].staff_lines.clone()).collect();
+            for staff_line in staff_lines {
+                let sampling_unit = SkyBottomLineCalculator::sampling_unit(g);
+                let width = g.boxes[g[staff_line].position_and_shape].size().width;
+                let length = js_max((width * sampling_unit).ceil(), 1.0) as usize;
+                let (top, bottom) = (g[staff_line].top_line_offset, g[staff_line].bottom_line_offset);
+                let calc = &mut g[staff_line].sky_bottom_line;
+                calc.sky_line = Some(vec![top; length]);
+                calc.bottom_line = Some(vec![bottom; length]);
+            }
         }
 
         /// Re-adjusts the x positions of expressions.

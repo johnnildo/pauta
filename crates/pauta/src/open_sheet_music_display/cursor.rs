@@ -611,6 +611,8 @@ mod tests {
         let mut osmd = OpenSheetMusicDisplay::new();
         osmd.load(LoadContent::Str(TWO_MEASURES), "t").unwrap();
         let g = osmd.graphic_sheet_mut().unwrap();
+        // drop what load()'s initialize prepared; the layout below is by hand
+        g.initialize();
         let staff = g.sheet.staves[0];
         let page = GraphicalMusicPage::create(g);
         g.music_pages.push(page);
