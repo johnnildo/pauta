@@ -470,6 +470,23 @@ export function addCases(add, { R, K, NEW, U, ctx }) {
     add("tabnote_stems_dotted", "tabnote_tests.js drawStemsDotted", ops, { width: 600, height: 200 });
   }
 
+  {
+    // Ghost frets (parentheses), fretScale, a background color, and a GraceNoteGroup on a
+    // TabNote (the tab spacing path of GraceNoteGroup.format), with stems and flags.
+    const ops = [["new", "stave", "TabStave", 10, 20, 450], ["call", "stave", "addTabGlyph"], ...drawStave("stave")];
+    ops.push(["new", "n0", "TabNote", { positions: [{ str: 2, fret: 5 }, { str: 3, fret: "x" }], duration: "8" }, true], ["call", "n0", "setGhost", true]);
+    ops.push(["new", "n1", "TabNote", { positions: [{ str: 4, fret: 12 }, { str: 6, fret: "x" }], duration: "8", stem_direction: -1 }, true]);
+    ops.push(["set", "n1", "render_options.fretScale", 1.2], ["set", "n1", "BackgroundColor", "#eeeeee"], ["call", "n1", "updateWidth"]);
+    ops.push(["new", "g0", "GraceNote", { keys: ["e/4"], duration: "8", slash: true }], ["new", "g1", "GraceNote", { keys: ["f/4"], duration: "16" }]);
+    ops.push(["new", "grp", "GraceNoteGroup", [R("g0"), R("g1")], false]);
+    ops.push(["new", "n2", "TabNote", { positions: [{ str: 3, fret: 7 }], duration: "4" }, true], ["call", "n2", "addModifier", R("grp"), 0]);
+    ops.push(["new", "n3", "TabNote", { positions: [{ str: 1, fret: 0 }], duration: "h" }, true]);
+    ops.push(["call", "VF.Formatter", "FormatAndDraw", ctx, R("stave"), [R("n0"), R("n1"), R("n2"), R("n3")]]);
+    ops.push(["probe", "grp.width", "grp", "getWidth"], ["probe", "grp.next", "grp", "getSpacingFromNextModifier"],
+      ["probe", "g0.absX", "g0", "getAbsoluteX"], ["probe", "n0.width", "n0", ".width"], ["probe", "n1.width", "n1", ".width"]);
+    add("tabnote_ghost_grace", "tabnote.js setGhost, fretScale, BackgroundColor; GraceNoteGroup on a TabNote", ops, { width: 500, height: 160 });
+  }
+
   // ------------------------------------------------------------------ bend_tests.js
   const tabStaveWithGlyph = (y = 10, w = 450) => [["new", "stave", "TabStave", 10, y, w], ["call", "stave", "addTabGlyph"], ...drawStave("stave")];
   {
