@@ -1,8 +1,7 @@
 //! Port of `src/MusicalScore/Graphical/VexFlow/VexFlowGraphicalSymbolFactory.ts` (OSMD 1.9.7).
 //!
 //! OSMD's static `MusicSheetCalculator.symbolFactory`; the methods are free functions on the
-//! graphical sheet. The VexFlow work (`setAccidental`'s `vfpitch`, the `VF.ClefNote` of
-//! `createInStaffClef`) is a `PHASE B` hook.
+//! graphical sheet.
 
 use crate::common::data_objects::{Fraction, Pitch};
 use crate::musical_score::graphical::graphical_chord_symbol_container::GraphicalChordSymbolContainer;

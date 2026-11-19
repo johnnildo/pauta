@@ -1,8 +1,5 @@
 //! Port of `src/MusicalScore/Graphical/GraphicalVoiceEntry.ts` (OSMD 1.9.7) together with the
-//! fields of `VexFlow/VexFlowVoiceEntry.ts` (one concrete type).
-//!
-//! `VexFlowVoiceEntry`'s methods (`applyBordersFromVexflow`, `applyCustomNoteheads`, `color`)
-//! work on the VexFlow note and are `PHASE B` hooks.
+//! fields and methods of `VexFlow/VexFlowVoiceEntry.ts` (one concrete type).
 
 use std::cmp::Ordering;
 

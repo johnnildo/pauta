@@ -1,8 +1,5 @@
 //! Port of `src/MusicalScore/Graphical/GraphicalStaffEntry.ts` (OSMD 1.9.7) together with the
-//! fields of `VexFlow/VexFlowStaffEntry.ts` (one concrete type).
-//!
-//! `VexFlowStaffEntry`'s methods (`calculateXPosition`, `setMaxAccidentals`,
-//! `setModifierXOffsets`) are `PHASE B` hooks.
+//! fields and methods of `VexFlow/VexFlowStaffEntry.ts` (one concrete type).
 
 use crate::common::data_objects::Fraction;
 use crate::musical_score::graphical::abstract_graphical_instruction::AbstractGraphicalInstruction;

@@ -1,8 +1,8 @@
 //! Port of `src/MusicalScore/Graphical/GraphicalNote.ts` (OSMD 1.9.7) together with the
-//! non-VexFlow parts of `VexFlow/VexFlowGraphicalNote.ts` (one concrete type).
+//! `VexFlow/VexFlowGraphicalNote.ts` (one concrete type).
 //!
-//! Left out: `getLyricsSVGs` and the other SVG accessors (no DOM). `setColor`/`setVisible`,
-//! `setIndex` and `notehead` work on VexFlow objects and are `PHASE B` hooks. OSMD's static
+//! Left out: `getLyricsSVGs` and the other SVG accessors, and what `setColor`/`setVisible` do
+//! to them (no DOM; both are no-ops). OSMD's static
 //! `MusicSheetCalculator.transposeCalculator` (a plugin, unset by default) is an argument.
 
 use crate::common::data_objects::{AccidentalEnum, Fraction, Pitch};
