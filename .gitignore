@@ -1,1 +1,3 @@
 target/
+tools/golden/node_modules/
+tools/golden/build/

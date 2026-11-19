@@ -1,0 +1,8 @@
+{
+  "name": "pauta-golden-tools",
+  "private": true,
+  "description": "Bundles the OSMD-patched VexFlow 1.2.93 for the engrave golden harness",
+  "devDependencies": {
+    "esbuild": "0.25.0"
+  }
+}
