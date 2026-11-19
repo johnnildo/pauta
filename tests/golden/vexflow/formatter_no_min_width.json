@@ -1,0 +1,1 @@
+{"name":"formatter_no_min_width","source":"formatter_tests.js getMinTotalWidth before preCalculateMinTotalWidth throws","ops":[["new","f","Formatter"],["probe","w","f","getMinTotalWidth"]],"calls":[],"measures":[],"probes":[],"error":"Call 'preCalculateMinTotalWidth' or 'preFormat' before calling 'getMinTotalWidth'"}

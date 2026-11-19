@@ -81,9 +81,12 @@ pub struct Formatter {
     pub modifier_contexts: Option<Contexts<ModifierContextId>>,
     pub context_gaps: ContextGaps,
     pub voices: Vec<VoiceId>,
+    /// NaN (undefined) until `preFormat` justifies.
     pub justify_width: f64,
-    pub loss_history: Vec<f64>,
+    /// `undefined` until `preFormat` justifies.
+    pub loss_history: Option<Vec<f64>>,
     pub duration_stats: HashMap<String, DurationStat>,
+    /// NaN (undefined) until `evaluate`.
     pub total_cost: f64,
 }
 
@@ -211,7 +214,7 @@ impl Formatter {
         ctx.fill_text(&format!("{}px", vex::js_number_to_string(vex::js_round(context_gaps.total))), x - 20.0, y2 + 12.0);
         ctx.set_fill_style("red");
 
-        let losses: Vec<String> = formatter.loss_history.iter().map(|&l| vex::js_number_to_string(vex::js_round(l))).collect();
+        let losses: Vec<String> = formatter.loss_history.iter().flatten().map(|&l| vex::js_number_to_string(vex::js_round(l))).collect();
         ctx.fill_text(&format!("Loss: {}", losses.join(",")), x - 20.0, y2 + 22.0);
         ctx.restore();
     }
@@ -295,10 +298,10 @@ impl Formatter {
             modifier_contexts: None,
             context_gaps: ContextGaps::default(),
             voices: Vec::new(),
-            justify_width: 0.0,
-            loss_history: Vec::new(),
+            justify_width: f64::NAN,
+            loss_history: None,
             duration_stats: HashMap::new(),
-            total_cost: 0.0,
+            total_cost: f64::NAN,
         }
     }
 
@@ -450,7 +453,7 @@ impl Formatter {
         }
 
         self.justify_width = justify_width;
-        self.loss_history = Vec::new();
+        self.loss_history = Some(Vec::new());
         self.evaluate(vf);
     }
 
@@ -538,7 +541,7 @@ impl Formatter {
         }
 
         self.total_cost = total_deviation.sqrt();
-        self.loss_history.push(self.total_cost);
+        self.loss_history.as_mut().expect("formatter.js evaluate: lossHistory is undefined").push(self.total_cost);
         self
     }
 

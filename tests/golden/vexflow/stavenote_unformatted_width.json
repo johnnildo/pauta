@@ -1,0 +1,1 @@
+{"name":"stavenote_unformatted_width","source":"stavenote_tests.js Width: unformatted note throws","ops":[["new","n","StaveNote",{"keys":["c/4","e/4","a/4"],"duration":"w"}],["probe","width","n","getWidth"]],"calls":[],"measures":[],"probes":[],"error":"Can't call GetWidth on an unformatted note."}
