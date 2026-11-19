@@ -5,15 +5,31 @@
 
 use crate::fraction::Fraction;
 use crate::render_context::RenderContext;
+use crate::vex;
 use crate::vf::{BeamId, NoteId, Vf, VoiceId};
+
+/// `beam.render_options` (the fields GraceNoteGroup and OSMD set).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BeamRenderOptions {
+    pub beam_width: f64,
+    pub partial_beam_length: f64,
+}
 
 /// A beam in [`crate::vf::Vf::beams`].
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Beam {
     // TODO(port)
+    pub render_options: BeamRenderOptions,
 }
 
 impl Beam {
+    /// `new Beam(notes, auto_stem)`, moved into the arena.
+    #[allow(clippy::new_ret_no_self)]
+    pub fn new(vf: &mut Vf, notes: &[NoteId], auto_stem: bool) -> vex::Result<BeamId> {
+        let _ = (vf, notes, auto_stem);
+        todo!("TODO(port): beam.js constructor")
+    }
+
     /// `beam.postFormat()` (StemmableNote.postFormat, GraceNote.draw).
     pub fn post_format(vf: &mut Vf, beam: BeamId) {
         let _ = (vf, beam);
@@ -47,7 +63,7 @@ impl Beam {
     }
 
     /// `beam.setContext(ctx).draw()`.
-    pub fn draw(vf: &mut Vf, beam: BeamId, ctx: &mut dyn RenderContext) {
+    pub fn draw(vf: &mut Vf, beam: BeamId, ctx: &mut dyn RenderContext) -> vex::Result<()> {
         let _ = (vf, beam, ctx);
         todo!("TODO(port): beam.js draw")
     }
