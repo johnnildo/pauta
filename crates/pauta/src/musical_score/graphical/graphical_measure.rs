@@ -244,6 +244,8 @@ impl GraphicalMeasure {
         });
         Self::reset_layout(g, ix);
         if kind == MeasureKind::MultiRest {
+            // VexFlowMultiRestMeasure's constructor resets the layout a second time
+            Self::reset_layout(g, ix);
             let n = parent_source_measure
                 .and_then(|m| g.sheet.source_measures[m.ix()].multiple_rest_measures)
                 .unwrap_or(f64::NAN);

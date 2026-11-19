@@ -251,8 +251,10 @@ impl GraphicalVoiceEntry {
             stroke_style: stem_color.clone(),
             ..ElementStyle::default()
         };
-        // every StemmableNote has setStemStyle
-        if let Some(id) = vf_stave_note {
+        // only StaveNote (and GraceNote) has setStemStyle in VexFlow 1.2.93, not TabNote or GhostNote
+        if let Some(id) = vf_stave_note
+            && g.vf[id].stave_note().is_some()
+        {
             if !stem_transparent && set_voice_entry_stem_color {
                 g.sheet.voice_entry_mut(parent_voice_entry).stem_color = stem_color.clone();
             }
