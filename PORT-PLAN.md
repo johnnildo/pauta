@@ -105,7 +105,7 @@ Chrome and writes `tests/golden/vexflow/<case>.json` (committed). Text calibrati
 |---|---|---|
 | M0 | Golden-dump harness (headless Chrome, original OSMD) | Dumps for the 4 fixtures checked in. **Done 18-Nov-2026** |
 | M1 | Model + MusicXML reader + iterator: `Common/DataObjects`, `VoiceData`, `MusicSheet`, `ScoreIO`, `MusicParts` | Cursor-walk dump equals OSMD's on the fixtures. This alone feeds piano-practice's `getNotesAtCursor` |
-| M2 | VexFlow core: render context, glyphs, stave, clef, key/time signature, stave note, accidental, formatter | Single-measure geometry matches |
+| M2 | VexFlow core: render context, glyphs, stave, clef, key/time signature, stave note, accidental, formatter | Single-measure geometry matches. **Done 19-Nov-2026** (406 call-stream goldens) |
 | M3 | OSMD layout: `EngravingRules`, `MusicSheetCalculator` (+VexFlow), `MusicSystemBuilder`, `SkyBottomLineCalculator`, `BoundingBox`, drawer | System breaks and notehead positions match on the fixtures |
 | M4 | Breadth: beams, ties, slurs, tuplets, ornaments, grace notes, expressions | Matches across a growing slice of `test/data` |
 | M5 | Cursor + interaction API (note ids, bounding boxes, colours) | piano-practice's `ScoreAdapter` can be implemented on it |
@@ -130,6 +130,10 @@ Chrome and writes `tests/golden/vexflow/<case>.json` (committed). Text calibrati
   x/y shift), ornament, annotation, tremolo, stringnumber, frethandfinger, strokes. 46 golden cases
   (`tools/golden/cases/modifiers.mjs`), 45 matching; `strokes_arpeggio_directionless_grace` waits
   for GraceNoteGroup. Beamed variants and the tab-note tests of these files are not cases yet.
+- 18-Nov-2026: pauta-engrave spanners: beam (with the patch's flat beams, stem/beam groups and
+  the re-render fix; `generateBeams`/`applyAndGetBeams`), tuplet, stavetie, tabtie, tabslide,
+  curve, textbracket, pedalmarking. 94 golden cases (`tools/golden/cases/spanners.mjs`), all
+  matching.
 - 18-Nov-2026: pauta-engrave grace note groups, note sub-groups, clef notes, tab notes, bends,
   vibratos, `Formatter.FormatAndDrawTab`; `get_semibrave_rest` builds a real NoteHead. 36 golden
   cases (`tools/golden/cases/gracetab.mjs`), all matching; beamed and slurred grace notes (9 cases,
@@ -141,6 +145,11 @@ Chrome and writes `tests/golden/vexflow/<case>.json` (committed). Text calibrati
   context (`*_ctx` stem-direction and Beam fns), TabSlide's undefined font family
   (`RenderContext::set_font_opt`). Not ported, so not cases: Proportional Formatting (System),
   the TextNote/TimeSigNote/BarNote/KeySigNote parts, Bach (System).
+- 19-Nov-2026: M2 done. pauta-engrave covers the whole scope (58 JS files, 15.4k lines → 66 Rust
+  modules, 20k lines, plus 4.5k lines of golden interpreter and tools). 406 golden cases from
+  Chrome's VexFlow match call for call (strings and call order exact, numbers within 1e-2).
+  Goldens are committed (28 MB of JSON, 5 MB compressed). PNG pairs (Chrome vs the raster
+  backend): `tools/golden/compare-png.sh <case>...` → `~/tmp/pauta-m2-compare/`.
 
 ## Known engrave mismatches
 
