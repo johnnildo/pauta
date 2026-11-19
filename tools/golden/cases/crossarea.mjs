@@ -1112,4 +1112,54 @@ export function addCases(add, helpers) {
     tempoBar(250, { name: "Andante grazioso" }, 0, eights(["c/4", "d/4", "g/4", "e/4", "c/4", "d/4", "g/4", "e/4"]));
     add("stave_tempo_notes", "stave_tests.js Tempo Test", ops, { width: 725, height: 350 });
   }
+
+  // ------------------------------------------------------------------ rhythm_tests.js
+  {
+    const ops = [];
+    const slash = (d, n) => [...Array(n)].map(() => ({ keys: ["b/4"], duration: d, stem_direction: -1 }));
+    barWithNotes(ops, [10, 30, 150], [["setBegBarType", BAR("DOUBLE")], ["setEndBarType", BAR("SINGLE")], ["addClef", "treble"],
+      ["addTimeSignature", "4/4"], ["addKeySignature", "C"]], slash("1s", 1));
+    barWithNotes(ops, [160, 30, 120], [["setBegBarType", BAR("SINGLE")], ["setEndBarType", BAR("SINGLE")]], slash("2s", 2));
+    barWithNotes(ops, [280, 30, 170], [], slash("4s", 4));
+    barWithNotes(ops, [450, 30, 200], [], slash("8s", 8));
+    add("rhythm_slash_notes", "rhythm_tests.js Rhythm Draw - slash notes", ops, { width: 800, height: 150 });
+  }
+  const rhythmStave = (key) => [["setBegBarType", BAR("DOUBLE")], ["setEndBarType", BAR("SINGLE")], ["addClef", "treble"],
+    ["addTimeSignature", "4/4"], ["addKeySignature", key]];
+  {
+    const ops = [];
+    barWithNotes(ops, [10, 30, 300], rhythmStave("C"), [...Array(8)].map(() => ({ keys: ["b/4"], duration: "8s", stem_direction: -1 })),
+      { beams: [[0, 4], [4, 8]] });
+    add("rhythm_beamed_slash_notes", "rhythm_tests.js Rhythm Draw - beamed slash notes", ops, { width: 800, height: 150 });
+  }
+  // `notes[0].addModifier(0, new Annotation(text).setFont('Times', size))`.
+  const chordName = (ops, note, text, size) =>
+    ops.push(["new", `${note}a`, "Annotation", text], ["call", `${note}a`, "setFont", "Times", size], ["call", note, "addModifier", 0, R(`${note}a`)]);
+  const slashes = (ops, prefix, durations, stem) =>
+    staveNotes(ops, prefix, durations.map((d) => ({ keys: ["b/4"], duration: d, stem_direction: stem })));
+  {
+    const ops = [["new", "s1", "Stave", 10, 30, 300], ...rhythmStave("F").map(([m, ...a]) => ["call", "s1", m, ...a]), ...drawStave("s1")];
+    const p1 = slashes(ops, "a", ["8s", "8s"], -1);
+    chordName(ops, p1[0], "C7", 12);
+    const p2 = slashes(ops, "b", ["8r", "8s", "8r", "8s", "8r", "8s"], -1);
+    beamOps(ops, "beam1", p1);
+    ops.push(fad("s1", [...p1, ...p2]), ...drawStave("beam1"));
+    ops.push(["new", "s2", "Stave", 310, 30, 220], ...drawStave("s2"));
+    const n2 = slashes(ops, "c", ["1s"], -1);
+    chordName(ops, n2[0], "F", 12);
+    ops.push(fad("s2", n2));
+    add("rhythm_slash_beam_rests", "rhythm_tests.js Rhythm Draw - beamed slash notes, some rests", ops, { width: 800, height: 150 });
+  }
+  for (const [name, label, durations, stem, beams] of [
+    ["16th_scratches", "16th note rhythm with scratches", ["16s", "16s", "16m", "16s", "16m", "16s", "16r", "16s"], -1, [[0, 4], [4, 8]]],
+    ["32nd_scratches", "32nd note rhythm with scratches", ["32s", "32s", "32m", "32s", "32m", "32s", "32r", "32s"], 1, [[0, 8]]],
+  ]) {
+    const ops = [["new", "s1", "Stave", 10, 30, 300], ...rhythmStave("F").map(([m, ...a]) => ["call", "s1", m, ...a]), ...drawStave("s1")];
+    const n = slashes(ops, "n", durations, stem);
+    chordName(ops, n[0], "C7", 13);
+    beams.forEach(([a, b], i) => beamOps(ops, `beam${i}`, n.slice(a, b)));
+    ops.push(fad("s1", n));
+    beams.forEach((_, i) => ops.push(...drawStave(`beam${i}`)));
+    add(`rhythm_${name}`, `rhythm_tests.js Rhythm Draw - ${label}`, ops, { width: 800, height: 150 });
+  }
 }
