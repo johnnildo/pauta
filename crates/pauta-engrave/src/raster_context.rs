@@ -591,6 +591,17 @@ impl RenderContext for RasterContext {
     }
     fn assign_stroke_style(&mut self, _style: &str) {}
     fn assign_line_cap(&mut self, _cap: &str) {}
+
+    fn scale(&mut self, x: f64, y: f64) {
+        self.transform = self.transform.pre_scale(x as f32, y as f32);
+    }
+    fn set_attribute(&mut self, name: &str, value: &str) {
+        match name {
+            "fill" => self.attributes.fill = value.to_string(),
+            "stroke" => self.attributes.stroke = value.to_string(),
+            _ => self.font.set_attribute(name, value),
+        }
+    }
 }
 
 #[cfg(test)]

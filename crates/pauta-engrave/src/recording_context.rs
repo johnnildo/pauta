@@ -212,6 +212,16 @@ impl RenderContext for RecordingContext {
     fn assign_line_cap(&mut self, cap: &str) {
         self.log("=lineCap", vec![cap.into()]);
     }
+
+    fn scale(&mut self, x: f64, y: f64) {
+        self.log("scale", vec![x.into(), y.into()]);
+    }
+    /// Not logged: `Renderer.resize` calls it on the renderer's own context, which a recording
+    /// proxy around the backend's context does not see.
+    fn resize(&mut self, _width: f64, _height: f64) {}
+    fn set_attribute(&mut self, name: &str, value: &str) {
+        self.font.set_attribute(name, value);
+    }
 }
 
 /// Plays recorded calls into another context (the debug raster backend draws a run this way).
@@ -290,6 +300,8 @@ pub fn replay(calls: &[Call], ctx: &mut dyn RenderContext) -> Result<(), String>
             "=lineWidth" => ctx.assign_line_width(num(0)?),
             "=strokeStyle" => ctx.assign_stroke_style(str(0)?),
             "=lineCap" => ctx.assign_line_cap(str(0)?),
+            "scale" => ctx.scale(num(0)?, num(1)?),
+            "resize" => ctx.resize(num(0)?, num(1)?),
             _ => return Err(bad()),
         }
     }

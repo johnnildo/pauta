@@ -79,6 +79,16 @@ pub trait RenderContext {
     fn assign_stroke_style(&mut self, style: &str);
     /// `ctx.lineCap = c`: no effect on `SVGContext`.
     fn assign_line_cap(&mut self, cap: &str);
+
+    /// `scale(x, y)` (OSMD's backends call it for the zoom; VexFlow never does).
+    fn scale(&mut self, _x: f64, _y: f64) {}
+    /// `resize(width, height)`, as `Renderer.resize` calls it on the context.
+    fn resize(&mut self, _width: f64, _height: f64) {}
+    /// `ctx.attributes[name] = value` (and `ctx.state[name]`): OSMD's SVG backend writes the
+    /// attribute objects of `SVGContext` directly (text colour, `font-size` in px, font weight
+    /// and style, `fill-opacity`). A call-recording proxy does not see these writes, so
+    /// recording contexts do not log them.
+    fn set_attribute(&mut self, _name: &str, _value: &str) {}
 }
 
 /// The CSS font of an SVG `<text>`, as `SVGContext` would set its attributes.
@@ -177,6 +187,18 @@ impl SvgFontState {
     pub fn restore(&mut self) {
         if let Some(f) = self.stack.pop() {
             self.font = f;
+        }
+    }
+
+    /// A direct write to one of `SVGContext`'s font attributes (see
+    /// [`RenderContext::set_attribute`]); other names are ignored.
+    pub fn set_attribute(&mut self, name: &str, value: &str) {
+        match name {
+            "font-family" => self.font.family = value.to_string(),
+            "font-size" => self.font.size = value.to_string(),
+            "font-weight" => self.font.weight = value.to_string(),
+            "font-style" => self.font.style = value.to_string(),
+            _ => {}
         }
     }
 
