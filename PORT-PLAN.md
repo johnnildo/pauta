@@ -62,6 +62,43 @@ Parity is checked against the original, not by eye:
    then OSMD's `test/data`.
 4. OSMD's own unit tests (`test/`) ported next to the code they cover.
 
+## pauta-engrave scope
+
+Derived from every `Vex.Flow.*` / `VF.*` use in OSMD 1.9.7 (`src/`, mostly
+`MusicalScore/Graphical/VexFlow/`) plus the transitive imports inside VexFlow. Source: the
+patched tree `~/repos/reference/vexflow-1.2.93-osmd/src` (OSMD's `VexFlowPatch` copied over
+VexFlow 1.2.93, which is what OSMD's webpack build compiles). 58 files, 15.4k lines of JS.
+
+- **Core:** `vex`, `tables` (`Flow.*`), `fraction`, `music`, `element`, `boundingbox`,
+  `boundingboxcomputation`, `glyph`, `fonts/vexflow_font` (the only notation font in 1.2.93;
+  generated table, `tools/gen_vexflow_font.mjs`).
+- **Notes and formatting:** `tickable`, `note`, `stemmablenote`, `stavenote`, `notehead`,
+  `stem`, `gracenote`, `ghostnote`, `clefnote`, `tickcontext`, `modifiercontext`, `voice`,
+  `formatter`.
+- **Note modifiers:** `modifier`, `accidental`, `dot`, `articulation`, `ornament`,
+  `annotation`, `tremolo`, `stringnumber`, `frethandfinger`, `strokes`, `gracenotegroup`,
+  `notesubgroup`, `bend`, `vibrato`.
+- **Staves:** `stave`, `stavemodifier`, `clef`, `keysignature`, `timesignature`,
+  `stavebarline`, `staverepetition`, `stavesection`, `stavetempo`, `stavetext`, `stavevolta`,
+  `staveconnector`, `multimeasurerest`.
+- **Spanners:** `beam`, `tuplet`, `stavetie`, `curve`, `textbracket`, `pedalmarking`.
+- **Tab (OSMD's tab mode):** `tabstave`, `tabnote`, `tabtie`, `tabslide` (+ `bend`, `vibrato`).
+- **Partial:** `renderer.js` (only `Renderer.drawDashedLine`), `textnote.js` (only
+  `TextNote.Justification`, used by `stavetext`/`stringnumber`).
+- **Replaced:** `svgcontext.js`, `canvascontext.js`, `raphaelcontext.js` by the
+  `RenderContext` trait; the browser's text layout by `TextMeasurer` (Chrome-exact, see
+  `text_measurer.rs`).
+- **Left out:** `registry` (Factory only; never enabled by OSMD), `factory`, `easyscore`,
+  `parser`, `system`, `keymanager`, `crescendo`, `stavehairpin`, `staveline`,
+  `textdynamics`, `voicegroup`, `gracetabnote`, `tuning`, `barnote`, `keysignote`,
+  `timesignote`, `vibratobracket`, the rest of `textnote`. None is reachable from OSMD's
+  render path.
+
+Goldens: `node tools/golden/vexflow.mjs` (after `npm install` in `tools/golden/`) bundles the
+patched VexFlow with esbuild, runs the cases of `tools/golden/vexflow-cases.mjs` in headless
+Chrome and writes `tests/golden/vexflow/<case>.json` (committed). Text calibration:
+`node tools/golden/text-measure.mjs` → `tests/golden/text/measure.json`.
+
 ## Milestones
 
 | # | Deliverable | Done when |
