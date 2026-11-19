@@ -837,6 +837,38 @@ export function addCases(add, { R, K, NEW, U, ctx }) {
     add("rests_align_all", "rests_tests.js / formatter.js AlignRestsToNotes with alignAllNotes", ops, { width: 700, height: 160 });
   }
 
+  {
+    // Two-voice collisions in StaveNote.format: ledger-lined rests ('rhl'/'rwl' glyphs), rests
+    // shifted against notes, flags dropped and stems flipped between voices, staggered heads.
+    const ops = [];
+    const cfgs = [
+      [[["e/6", "hr", 1], ["c/5", "h", 1]], [["c/3", "wr", -1]]],
+      [[["b/4", "qr", 1], ["d/5", "q", 1], ["b/4", "hr", 1]], [["b/4", "q", -1], ["b/4", "qr", -1], ["f/4", "h", -1]]],
+      [[["g/4", "8", 1], ["a/4", "8", 1], ["c/5", "4", 1], ["g/4", "h", 1]], [["g/4", "8", 1], ["f/4", "8", 1], ["c/5", "4", -1], ["g/4", "h", -1]]],
+      [[["e/5", "h", 1], ["f/5", "2", 1]], [["e/5", "w", -1]]],
+    ];
+    cfgs.forEach(([va, vb], c) => {
+      const st = `st${c}`;
+      ops.push(["new", st, "Stave", 10, 10 + c * 110, 300], ["call", st, "addClef", "treble"]);
+      const mk = (v, notes) => {
+        notes.forEach(([k, d, dir], i) => ops.push(["new", `${v}${i}`, "StaveNote", { keys: [k], duration: d, stem_direction: dir }],
+          ["set", `${v}${i}`, "stagger_same_whole_notes", c === 3], ["call", `${v}${i}`, "setStave", R(st)]));
+        ops.push(["new", v, "Voice", K("TIME4_4")], ["call", v, "setMode", K("Voice.Mode.SOFT")],
+          ["call", v, "addTickables", notes.map((_, i) => R(`${v}${i}`))]);
+      };
+      mk(`a${c}_`, va);
+      mk(`b${c}_`, vb);
+      ops.push(["new", `f${c}`, "Formatter"], ["call", `f${c}`, "joinVoices", [R(`a${c}_`), R(`b${c}_`)]],
+        ["call", `f${c}`, "formatToStave", [R(`a${c}_`), R(`b${c}_`)], R(st)]);
+      ops.push(...drawStave(st), ["call", `a${c}_`, "draw", ctx, R(st)], ["call", `b${c}_`, "draw", ctx, R(st)]);
+      for (const v of [`a${c}_`, `b${c}_`]) {
+        (v.startsWith("a") ? va : vb).forEach((_, i) => ops.push(["probe", `${v}${i}.line`, `${v}${i}`, "getKeyLine", 0],
+          ["probe", `${v}${i}.xs`, `${v}${i}`, "getXShift"], ["probe", `${v}${i}.flag`, `${v}${i}`, ".renderFlag"], ["probe", `${v}${i}.dir`, `${v}${i}`, "getStemDirection"]));
+      }
+    });
+    add("stavenote_two_voice_collisions", "stavenote.js format: two-voice rests, ledger rests, flags, stems, stagger", ops, { width: 350, height: 460 });
+  }
+
   // ------------------------------------------------------------------ threevoice / percussion (no beams)
   {
     // threevoice_tests.js: three voices on one stave, rests and stems.
