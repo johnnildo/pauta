@@ -29,7 +29,6 @@ fn fixture(name: &str) -> PathBuf {
 }
 
 #[test]
-#[ignore = "phase B: the VexFlow layer (measure widths, formatting) is not ported yet"]
 fn fixture_boxes_match_osmd() {
     let mut failures = Vec::new();
     for &name in FIXTURES {
@@ -51,7 +50,6 @@ fn fixture_boxes_match_osmd() {
 }
 
 #[test]
-#[ignore = "phase B: needs the drawer entry point (support::record_pages)"]
 fn fixture_calls_match_osmd() {
     let mut failures = Vec::new();
     for &name in FIXTURES {

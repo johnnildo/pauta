@@ -31,6 +31,8 @@ pub fn osmd_test_data() -> PathBuf {
 /// skyline backend.
 pub fn render(path: &Path) -> Result<OpenSheetMusicDisplay, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    // each dump runs in a fresh page, where `VF.Element.ID` starts at 1000
+    pauta_engrave::element::Element::set_next_id(1000);
     let mut osmd = OpenSheetMusicDisplay::new();
     let options = IOSMDOptions {
         draw_title: Some(true),

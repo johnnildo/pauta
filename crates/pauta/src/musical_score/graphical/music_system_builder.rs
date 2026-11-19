@@ -893,7 +893,7 @@ impl MusicSystemBuilder {
             let measure = gmeasures[vis_staff_idx];
             let staff_line = g[current_system].staff_lines[vis_staff_idx];
             g[staff_line].measures.push(measure);
-            g[measure].parent_staff_line = Some(staff_line);
+            GraphicalMeasure::set_parent_staff_line(g, measure, Some(staff_line));
         }
         MusicSystem::add_graphical_measures(g, current_system, gmeasures);
     }
