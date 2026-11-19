@@ -433,9 +433,19 @@ impl GraphicalSlur {
 
     /// The placement VexFlow gave the first articulation modifier of the note's `vfnote`, for an
     /// articulation whose placement is `NotYetDefined`; `None` without such a modifier.
-    fn articulation_placement_from_vexflow(_g: &GraphicalMusicSheet, _note: GraphicalNoteIx) -> Option<PlacementEnum> {
-        // PHASE B: GraphicalSlur.calculateStartAndEnd reads `(slurEndNote as VexFlowGraphicalNote).vfnote[0].modifiers`
-        // (VF.Articulation position ABOVE/BELOW).
+    fn articulation_placement_from_vexflow(g: &GraphicalMusicSheet, note: GraphicalNoteIx) -> Option<PlacementEnum> {
+        use pauta_engrave::modifier::{ModifierKind, Position};
+        let (vf_note, _) = g[note].vf.vfnote?;
+        for &modifier in &g.vf[vf_note].modifiers {
+            let m = &g.vf[modifier];
+            if matches!(m.kind, ModifierKind::Articulation(_)) {
+                return match m.position {
+                    Position::Above => Some(PlacementEnum::Above),
+                    Position::Below => Some(PlacementEnum::Below),
+                    _ => None,
+                };
+            }
+        }
         None
     }
 

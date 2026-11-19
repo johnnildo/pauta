@@ -3520,20 +3520,28 @@ mod part2 {
         }
 
         pub fn calculate_sky_bottom_lines(&mut self, g: &mut GraphicalMusicSheet) {
-            // PHASE B: VexFlowMusicSheetCalculator.calculateSkyBottomLines (empty in the base class):
-            // sample the drawn measures through SkyBottomLineCanvas (SkyBottomLineCalculator::
-            // calculate_lines or SkyBottomLineBatchCalculator). Until then every staff line gets the
-            // lines of an empty staff, so the layout passes after it can run.
+            // VexFlowMusicSheetCalculator.calculateSkyBottomLines: the measures drawn on a canvas
+            use crate::musical_score::graphical::sky_bottom_line_batch_calculator::SkyBottomLineBatchCalculator;
+            use crate::musical_score::graphical::sky_bottom_line_calculator::SkyBottomLineCanvas;
+            use crate::musical_score::graphical::vex_flow::canvas_vex_flow_backend::SkyBottomLineCanvasBackend;
             let staff_lines: Vec<StaffLineIx> =
                 self.music_systems.iter().flat_map(|&s| g[s].staff_lines.clone()).collect();
-            for staff_line in staff_lines {
-                let sampling_unit = SkyBottomLineCalculator::sampling_unit(g);
-                let width = g.boxes[g[staff_line].position_and_shape].size().width;
-                let length = js_max((width * sampling_unit).ceil(), 1.0) as usize;
-                let (top, bottom) = (g[staff_line].top_line_offset, g[staff_line].bottom_line_offset);
-                let calc = &mut g[staff_line].sky_bottom_line;
-                calc.sky_line = Some(vec![top; length]);
-                calc.bottom_line = Some(vec![bottom; length]);
+            let num_measures: usize = staff_lines.iter().map(|&sl| g[sl].measures.len()).sum();
+            if g.sheet.rules.always_set_preferred_sky_bottom_line_backend_automatically {
+                g.sheet.rules.set_preferred_sky_bottom_line_backend_automatically(num_measures as f64);
+            }
+            if num_measures as f64 >= g.sheet.rules.sky_bottom_line_batch_min_measures {
+                let rules = g.sheet.rules.clone();
+                let mut new_canvas =
+                    || -> Box<dyn SkyBottomLineCanvas> { Box::new(SkyBottomLineCanvasBackend::new(&rules)) };
+                let preferred = g.sheet.rules.preferred_sky_bottom_line_batch_calculator_backend;
+                let mut calculator = SkyBottomLineBatchCalculator::new(g, &staff_lines, preferred, &mut new_canvas);
+                calculator.calculate_lines(g);
+            } else {
+                for staff_line in staff_lines {
+                    let mut canvas = SkyBottomLineCanvasBackend::new(&g.sheet.rules);
+                    SkyBottomLineCalculator::calculate_lines(g, staff_line, &mut canvas);
+                }
             }
         }
 

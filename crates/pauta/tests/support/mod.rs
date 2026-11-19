@@ -220,12 +220,16 @@ pub fn compare_boxes(golden: &Value, g: &GraphicalMusicSheet) -> Option<String> 
     first_json_difference(&golden["pages"], &pages_json(g), "pages")
 }
 
-/// Draws every page of the rendered sheet into its own recording context.
-///
-/// TODO(phase B drawer): wire to the drawer's entry point once VexFlowMusicSheetDrawer is
-/// ported (one `RenderContext` per page, as OSMD's one SVG backend per page). `None` until then.
-pub fn record_pages(_osmd: &mut OpenSheetMusicDisplay) -> Option<Vec<RecordingContext>> {
-    None
+/// The recording contexts `render()` drew the pages into (one backend per page; the default
+/// `page_context_factory` records). Takes them out of the drawer.
+pub fn record_pages(osmd: &mut OpenSheetMusicDisplay) -> Option<Vec<RecordingContext>> {
+    let drawer = osmd.drawer_mut()?;
+    let mut pages = Vec::new();
+    for backend in &mut drawer.backends {
+        let rc = backend.context_mut().as_any_mut().downcast_mut::<RecordingContext>()?;
+        pages.push(std::mem::take(rc));
+    }
+    Some(pages)
 }
 
 // ------------------------------------------------------------ call streams (M2's comparator)

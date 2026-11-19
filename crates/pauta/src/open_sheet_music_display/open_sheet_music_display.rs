@@ -31,6 +31,7 @@ use crate::musical_score::graphical::engraving_rules::{EngravingRules, PageForma
 use crate::musical_score::graphical::graphical_music_sheet::GraphicalMusicSheet;
 use crate::musical_score::graphical::music_sheet_calculator::MusicSheetCalculator;
 use crate::musical_score::graphical::music_sheet_drawer::MusicSheetDrawer;
+use crate::musical_score::graphical::vex_flow::vex_flow_backend::{PageContext, VexFlowBackend};
 use crate::musical_score::graphical::vex_flow::vex_flow_text_measurer::VexFlowTextMeasurer;
 use crate::musical_score::interfaces::ITextMeasurer;
 use crate::musical_score::music_sheet::MusicSheet;
@@ -82,6 +83,13 @@ pub struct OpenSheetMusicDisplay {
     pub container_width: f64,
     /// The page backends' sizes from the last `render()`.
     pub page_backend_sizes: Vec<PageBackendSize>,
+    /// Creates the render context of each page's backend (OSMD's `VF.Renderer` on a new SVG
+    /// element), given the page number. Default: a `RecordingContext`.
+    pub page_context_factory: Box<dyn Fn(f64) -> Box<dyn PageContext>>,
+}
+
+fn recording_page_context(_page_number: f64) -> Box<dyn PageContext> {
+    Box::new(pauta_engrave::recording_context::RecordingContext::new())
 }
 
 impl Default for OpenSheetMusicDisplay {
@@ -126,6 +134,7 @@ impl OpenSheetMusicDisplay {
             cursors: vec![Cursor::new()],
             zoom: 1.0,
             zoom_updated: false,
+            page_context_factory: Box::new(recording_page_context),
             need_backend_update: false,
             draw_bounding_box: None,
             draw_sky_line: false,
@@ -297,7 +306,9 @@ impl OpenSheetMusicDisplay {
         let Some(g) = self.graphic.as_mut() else {
             return Err("OSMD: load() needs to be called before render()".to_string());
         };
-        // PHASE B: this.drawer?.clear()
+        if let Some(drawer) = self.drawer.as_mut() {
+            drawer.clear(g);
+        }
         let rules = &mut g.sheet.rules;
         if g.sheet.source_measures[0].implicit_measure {
             if rules.min_measure_to_draw_number > 1.0 {
@@ -325,9 +336,10 @@ impl OpenSheetMusicDisplay {
         }
         self.create_or_refresh_render_backend();
         self.need_backend_update = false;
-        // PHASE B: this.drawer.setZoom(this.zoom)
         let g = self.graphic.as_mut().expect("checked above");
-        self.drawer.as_mut().expect("created above").draw_sheet(g);
+        let drawer = self.drawer.as_mut().expect("created above");
+        drawer.set_zoom(self.zoom);
+        drawer.draw_sheet(g);
         self.enable_or_disable_cursors(self.drawing_parameters.draw_cursors);
         if self.drawing_parameters.draw_cursors {
             let g = self.graphic.as_mut().expect("checked above");
@@ -342,7 +354,7 @@ impl OpenSheetMusicDisplay {
 
     /// Creates the drawer and works out the size of each page's backend.
     fn create_or_refresh_render_backend(&mut self) {
-        // PHASE B: free the old backends and remove them from the container
+        // the old backends go with the old drawer (OSMD frees them and empties the container)
         let mut drawer = MusicSheetDrawer::new(self.drawing_parameters.clone());
         drawer.drawable_bounding_box_element = self.draw_bounding_box.clone();
         drawer.bottom_line_visible = self.draw_bottom_line;
@@ -363,7 +375,9 @@ impl OpenSheetMusicDisplay {
             if page_number > rules.max_page_to_draw_number {
                 break;
             }
-            // PHASE B: createBackend(backendType, page): an SVG backend per page
+            // `createBackend(backendType, page)`: an SVG backend
+            let mut backend = VexFlowBackend::new_svg((self.page_context_factory)(page_number), self.zoom);
+            backend.graphical_music_page = Some(page);
             let height = if !rules.page_format.is_undefined() {
                 width / rules.page_format.aspect_ratio()
             } else {
@@ -376,7 +390,14 @@ impl OpenSheetMusicDisplay {
                 }
                 height * self.zoom * 10.0
             };
-            // PHASE B: backend.resize(width, height), clear(), fill and stroke style DefaultColorMusic
+            backend.resize(width, height);
+            backend.clear(rules);
+            // OSMD passes DefaultColorMusic even when it is undefined; the default rules set it
+            if let Some(color) = rules.default_color_music.as_deref() {
+                backend.get_context().set_fill_style(color);
+                backend.get_context().set_stroke_style(color);
+            }
+            drawer.backends.push(backend);
             self.page_backend_sizes.push(PageBackendSize { width, height });
         }
         self.drawer = Some(drawer);
@@ -389,7 +410,9 @@ impl OpenSheetMusicDisplay {
 
     /// Clears what was drawn and unloads the sheet.
     pub fn clear(&mut self) {
-        // PHASE B: this.drawer?.clear()
+        if let (Some(drawer), Some(g)) = (self.drawer.as_mut(), self.graphic.as_ref()) {
+            drawer.clear(g);
+        }
         self.reset();
     }
 

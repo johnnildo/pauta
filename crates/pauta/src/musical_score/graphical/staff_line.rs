@@ -32,10 +32,12 @@ pub struct StaffLine {
     pub vf: VexFlowStaffLinePart,
 }
 
-/// VexFlow part: filled in phase B (`slursInVFStaffLine: VexFlowSlur[]`,
-/// `alignmentManager: AlignmentManager`).
-#[derive(Clone, Debug, Default)]
-pub struct VexFlowStaffLinePart {}
+/// `VexFlowStaffLine`'s fields.
+#[derive(Clone, Debug)]
+pub struct VexFlowStaffLinePart {
+    pub slurs_in_vf_staff_line: Vec<crate::musical_score::graphical::vex_flow::vex_flow_slur::VexFlowSlur>,
+    pub alignment_manager: crate::musical_score::graphical::vex_flow::alignment_manager::AlignmentManager,
+}
 
 impl StaffLine {
     /// `new VexFlowStaffLine(parentSystem, parentStaff)`.
@@ -61,10 +63,14 @@ impl StaffLine {
             graphical_slurs: Vec::new(),
             graphical_glissandi: Vec::new(),
             pedals: Vec::new(),
-            vf: VexFlowStaffLinePart::default(),
+            vf: VexFlowStaffLinePart {
+                slurs_in_vf_staff_line: Vec::new(),
+                alignment_manager: crate::musical_score::graphical::vex_flow::alignment_manager::AlignmentManager::new(
+                    ix,
+                ),
+            },
         });
         Self::calculate_staff_line_offsets(g, ix);
-        // PHASE B: VexFlowStaffLine constructor: new AlignmentManager(this)
         ix
     }
 
@@ -161,6 +167,17 @@ impl StaffLine {
             }
         }
         closest_staffentry
+    }
+}
+
+/// `VexFlowStaffLine`'s methods.
+impl StaffLine {
+    pub fn add_vf_slur_to_vf_staffline(
+        g: &mut GraphicalMusicSheet,
+        this: StaffLineIx,
+        vf_slur: crate::musical_score::graphical::vex_flow::vex_flow_slur::VexFlowSlur,
+    ) {
+        g[this].vf.slurs_in_vf_staff_line.push(vf_slur);
     }
 }
 

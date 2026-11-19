@@ -72,6 +72,8 @@ pub struct GraphicalMeasure {
 pub struct VexFlowMeasurePart {
     /// `stave` (`getVFStave()`); created by `resetLayout`.
     pub stave: Option<pauta_engrave::vf::StaveId>,
+    /// `connectors: VF.StaveConnector[]`.
+    pub connectors: Vec<pauta_engrave::staveconnector::StaveConnector>,
 }
 
 impl GraphicalMeasure {
@@ -141,9 +143,27 @@ impl GraphicalMeasure {
     }
 
     /// Resets the geometry so the system builder can lay the measure out again.
-    pub fn reset_layout(_g: &mut GraphicalMusicSheet, _this: GraphicalMeasureIx) {
-        // PHASE B: VexFlowMeasure.resetLayout / VexFlowTabMeasure.resetLayout (new VF.Stave or
-        // VF.TabStave, updateInstructionWidth: sets beginInstructionsWidth/endInstructionsWidth).
+    pub fn reset_layout(g: &mut GraphicalMusicSheet, this: GraphicalMeasureIx) {
+        // PHASE B: VexFlowMeasure.resetLayout / VexFlowTabMeasure.resetLayout (VF.TabStave, the
+        // clef, setLineNumber, updateInstructionWidth: sets beginInstructionsWidth/endInstructionsWidth).
+        // Interim (fork V4): the new stave and its bar types.
+        use pauta_engrave::stave::{Stave, StaveOptions};
+        use pauta_engrave::stavebarline::BarlineType;
+        let mut options =
+            StaveOptions { space_above_staff_ln: 0.0, space_below_staff_ln: 0.0, ..StaveOptions::default() };
+        if let Some(color) = g.sheet.rules.staff_line_color.clone() {
+            options.fill_style = color;
+        }
+        let mut stave = Stave::new(0.0, 0.0, 0.0, options);
+        g[this].has_metronome_mark = false;
+        stave.set_beg_bar_type(BarlineType::None);
+        if let Some(m) = g[this].parent_source_measure
+            && g.sheet.source_measures[m.ix()].ending_bar_style_enum == SystemLinesEnum::None
+        {
+            stave.set_end_bar_type(BarlineType::None);
+        }
+        let stave = g.vf.add_stave(stave);
+        g[this].vf.stave = Some(stave);
     }
 
     /// `VexFlowMeasure.getLineWidth`: extra space for repetition lines only (the other lines
@@ -381,6 +401,94 @@ impl GraphicalMeasure {
         let staff = g[this].parent_staff.expect("measure without ParentStaff");
         let instrument = g.sheet.instrument(g.sheet.staff(staff).parent_instrument);
         g.sheet.transpose + instrument.transpose
+    }
+}
+
+/// Interim (fork V4): the `VexFlowMeasure` methods the drawer, system lines, brackets and the
+/// sky/bottom line canvas call. The owner of this file (V2) replaces them.
+impl GraphicalMeasure {
+    /// `getVFStave()`.
+    pub fn get_vf_stave(g: &GraphicalMusicSheet, this: GraphicalMeasureIx) -> pauta_engrave::vf::StaveId {
+        g[this].vf.stave.expect("VexFlowMeasure without stave")
+    }
+
+    /// `setAbsoluteCoordinates(x, y)`: the stave's position in pixels.
+    pub fn set_absolute_coordinates(g: &mut GraphicalMusicSheet, this: GraphicalMeasureIx, x: f64, y: f64) {
+        let stave = Self::get_vf_stave(g, this);
+        g.vf[stave].set_x(x).set_y(y);
+    }
+
+    /// `addMeasureLine(lineType, linePosition, renderInitialLine)`.
+    pub fn add_measure_line(
+        g: &mut GraphicalMusicSheet,
+        this: GraphicalMeasureIx,
+        line_type: crate::musical_score::graphical::system_lines_enum::SystemLinesEnum,
+        line_position: crate::musical_score::graphical::system_line_position::SystemLinePosition,
+        _render_initial_line: bool,
+    ) {
+        use crate::musical_score::graphical::system_line_position::SystemLinePosition;
+        use crate::musical_score::graphical::system_lines_enum::SystemLinesEnum;
+        use pauta_engrave::stavebarline::BarlineType;
+        let stave = Self::get_vf_stave(g, this);
+        match line_position {
+            SystemLinePosition::MeasureBegin => {
+                if line_type == SystemLinesEnum::BoldThinDots {
+                    // TODO(V2): without renderInitialLine OSMD replaces the barline's draw
+                    g.vf[stave].set_beg_bar_type(BarlineType::RepeatBegin);
+                }
+            }
+            SystemLinePosition::MeasureEnd => {
+                let t = match line_type {
+                    SystemLinesEnum::DotsBoldBoldDots => Some(BarlineType::RepeatBoth),
+                    SystemLinesEnum::DotsThinBold => Some(BarlineType::RepeatEnd),
+                    SystemLinesEnum::DoubleThin => Some(BarlineType::Double),
+                    SystemLinesEnum::ThinBold => Some(BarlineType::End),
+                    SystemLinesEnum::DoubleBold => Some(BarlineType::DoubleHeavy),
+                    SystemLinesEnum::None => Some(BarlineType::None),
+                    _ => None,
+                };
+                if let Some(t) = t {
+                    g.vf[stave].set_end_bar_type(t);
+                }
+            }
+        }
+    }
+
+    /// `lineTo(top, lineType, xShift)`: a connector from `top`'s stave to this one.
+    pub fn line_to(
+        g: &mut GraphicalMusicSheet,
+        this: GraphicalMeasureIx,
+        top: GraphicalMeasureIx,
+        line_type: Option<pauta_engrave::staveconnector::ConnectorType>,
+        x_shift: f64,
+    ) {
+        let mut connector =
+            pauta_engrave::staveconnector::StaveConnector::new(Self::get_vf_stave(g, top), Self::get_vf_stave(g, this));
+        if let Some(t) = line_type {
+            connector.set_type(t);
+        }
+        if x_shift != 0.0 {
+            connector.set_x_shift(x_shift);
+        }
+        g[this].vf.connectors.push(connector);
+    }
+
+    /// `format()`: interim no-op until VexFlowMeasure is ported.
+    pub fn format(_g: &mut GraphicalMusicSheet, _this: GraphicalMeasureIx) {}
+
+    /// `draw(ctx)`: interim, only the stave and the connectors.
+    pub fn draw(
+        g: &mut GraphicalMusicSheet,
+        this: GraphicalMeasureIx,
+        ctx: &mut dyn pauta_engrave::render_context::RenderContext,
+    ) -> Result<(), String> {
+        let stave = Self::get_vf_stave(g, this);
+        g.vf[stave].draw(ctx);
+        let vf = &g.vf;
+        for connector in &mut g.measures[this.ix()].vf.connectors {
+            connector.draw(vf, ctx);
+        }
+        Ok(())
     }
 }
 

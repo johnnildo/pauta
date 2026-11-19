@@ -44,9 +44,12 @@ pub struct GraphicalPedal {
     pub vf: VexFlowPedalPart,
 }
 
-/// VexFlow part: filled in phase B (`VexFlowPedal.startNote`/`endNote`: `VF.StemmableNote`).
+/// `VexFlowPedal.startNote`/`endNote`: the `vfStaveNote`s of the start and end voice entries.
 #[derive(Clone, Debug, Default)]
-pub struct VexFlowPedalPart {}
+pub struct VexFlowPedalPart {
+    pub start_note: Option<pauta_engrave::vf::NoteId>,
+    pub end_note: Option<pauta_engrave::vf::NoteId>,
+}
 
 impl GraphicalPedal {
     /// `new VexFlowPedal(pedal, parent, openBegin, openEnd)`.
@@ -123,6 +126,7 @@ impl GraphicalPedal {
         for &gve in &g[staff_entry].graphical_voice_entries {
             if has_vf_stave_note(g, gve) {
                 g[this].start_vf_voice_entry = Some(gve);
+                g[this].vf.start_note = g[gve].vf.vf_stave_note;
                 return true;
             }
         }
@@ -141,6 +145,7 @@ impl GraphicalPedal {
         for &gve in &g[staff_entry].graphical_voice_entries {
             if has_vf_stave_note(g, gve) {
                 g[this].end_vf_voice_entry = Some(gve);
+                g[this].vf.end_note = g[gve].vf.vf_stave_note;
                 return true;
             }
         }
@@ -158,10 +163,40 @@ impl GraphicalPedal {
         self.line = line;
     }
 
-    /// `getPedalMarking`: builds the `VF.PedalMarking`.
-    pub fn get_pedal_marking(_g: &GraphicalMusicSheet, _this: GraphicalPedalIx) {
-        // PHASE B: VexFlowPedal.getPedalMarking (VF.PedalMarking from start/end notes, end stave,
-        // style, line, custom texts, EndsStave/BeginsStave/ChangeBegin/ChangeEnd flags)
+    /// `getPedalMarking`: the `VF.PedalMarking` from the start to the end note.
+    pub fn get_pedal_marking(
+        g: &GraphicalMusicSheet,
+        this: GraphicalPedalIx,
+    ) -> pauta_engrave::pedalmarking::PedalMarking {
+        use pauta_engrave::pedalmarking::{PedalMarking, PedalStyle};
+        let pedal = &g[this];
+        let mut pedal_marking = PedalMarking::new(vec![pedal.vf.start_note, pedal.vf.end_note]);
+        if let Some(end_measure) = pedal.end_measure {
+            let stave =
+                crate::musical_score::graphical::graphical_measure::GraphicalMeasure::get_vf_stave(g, end_measure);
+            pedal_marking.set_end_stave(&g.vf, stave);
+        }
+        pedal_marking.set_style(match pedal.vf_style {
+            PedalMarkingStyle::Text => PedalStyle::Text,
+            PedalMarkingStyle::Bracket => PedalStyle::Bracket,
+            PedalMarkingStyle::Mixed => PedalStyle::Mixed,
+            PedalMarkingStyle::MixedOpenEnd => PedalStyle::MixedOpenEnd,
+            PedalMarkingStyle::BracketOpenBegin => PedalStyle::BracketOpenBegin,
+            PedalMarkingStyle::BracketOpenEnd => PedalStyle::BracketOpenEnd,
+            PedalMarkingStyle::BracketOpenBoth => PedalStyle::BracketOpenBoth,
+        });
+        pedal_marking.set_line(pedal.line);
+        pedal_marking.set_custom_text(pedal.depress_text.as_deref(), pedal.release_text.as_deref());
+        let source = g.sheet.pedal(pedal.get_pedal);
+        if pedal.end_vf_voice_entry.is_none() || source.ends_stave {
+            pedal_marking.ends_stave = true;
+        }
+        if source.begins_stave {
+            pedal_marking.begins_stave = true;
+        }
+        pedal_marking.change_begin = pedal.change_begin;
+        pedal_marking.change_end = pedal.change_end;
+        pedal_marking
     }
 
     /// Marks the source pedal as ending at the stave end when it ends at or after the measure end.

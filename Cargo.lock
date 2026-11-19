@@ -236,6 +236,8 @@ dependencies = [
  "regex",
  "roxmltree",
  "serde_json",
+ "tiny-skia",
+ "ttf-parser",
  "zip",
 ]
 

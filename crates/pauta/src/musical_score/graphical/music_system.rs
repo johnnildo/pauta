@@ -2,8 +2,7 @@
 //! `VexFlow/VexFlowMusicSystem.ts` (one concrete type).
 //!
 //! `rules` is `g.sheet.rules`. `ObjectsToRedraw` is never filled by OSMD and is left out.
-//! The VexFlow overrides (`calculateBorders`, the stave work in `createSystemLine`, the
-//! connectors of the brackets) are `PHASE B` hooks.
+//! The VexFlow overrides (`calculateBorders`, `createSystemLine`, the brackets) are ported here.
 
 use indexmap::IndexMap;
 
@@ -13,15 +12,15 @@ use crate::common::js::js_max;
 use crate::musical_score::graphical::graphical_comment::GraphicalComment;
 use crate::musical_score::graphical::graphical_label::GraphicalLabel;
 use crate::musical_score::graphical::graphical_marked_area::GraphicalMarkedArea;
+use crate::musical_score::graphical::graphical_measure::GraphicalMeasure;
 use crate::musical_score::graphical::graphical_music_sheet::GraphicalMusicSheet;
 use crate::musical_score::graphical::graphical_object::GraphicalObjectRef;
 use crate::musical_score::graphical::ix::*;
 use crate::musical_score::graphical::system_line::SystemLine;
 use crate::musical_score::graphical::system_line_position::SystemLinePosition;
 use crate::musical_score::graphical::system_lines_enum::SystemLinesEnum;
-use crate::musical_score::graphical::vex_flow::vex_flow_instrument_bracket::{
-    InstrumentBracket, VexFlowInstrumentBracketPart,
-};
+use crate::musical_score::graphical::vex_flow::vex_flow_converter;
+use crate::musical_score::graphical::vex_flow::vex_flow_instrument_bracket::InstrumentBracket;
 use crate::musical_score::instrumental_group::GroupMember;
 use crate::musical_score::ix::{InstrumentIx, StaffIx};
 use crate::musical_score::label::Label;
@@ -195,9 +194,27 @@ impl MusicSystem {
     }
 
     /// `VexFlowMusicSystem.calculateBorders`.
-    pub fn calculate_borders(_g: &mut GraphicalMusicSheet, _this: MusicSystemIx) {
-        // PHASE B: VexFlowMusicSystem.calculateBorders (borders from calcBracketsWidth and the
-        // first/last staff line's sky/bottom line; no VexFlow objects, needs SkyBottomLineCalculator).
+    pub fn calculate_borders(g: &mut GraphicalMusicSheet, this: MusicSystemIx) {
+        if g[this].staff_lines.is_empty() {
+            return;
+        }
+        let width = Self::calc_brackets_width(g, this);
+        let bb = g[this].position_and_shape;
+        g.boxes[bb].set_border_left(-width);
+        g.boxes[bb].set_border_margin_left(-width);
+        g.boxes[bb].x_borders_have_been_set = true;
+        let first = g[this].staff_lines[0];
+        let top = g[first].sky_bottom_line.get_sky_line_min();
+        g.boxes[bb].set_border_top(top);
+        g.boxes[bb].set_border_margin_top(top);
+        let last = *g[this].staff_lines.last().expect("checked above");
+        let bottom =
+            g[last].sky_bottom_line.get_bottom_line_max() + g.boxes[g[last].position_and_shape].relative_position().y;
+        let b = &mut g.boxes[bb];
+        b.set_border_bottom(bottom);
+        b.set_border_margin_bottom(bottom);
+        b.x_borders_have_been_set = true;
+        b.y_borders_have_been_set = true;
     }
 
     /// Empty in OSMD.
@@ -446,9 +463,56 @@ impl MusicSystem {
         top_measure: Option<GraphicalMeasureIx>,
         bottom_measure: Option<GraphicalMeasureIx>,
     ) -> SystemLineIx {
-        // PHASE B: VexFlowMusicSystem.createSystemLine: addMeasureLine on the top (and bottom)
-        // measure, lineTo with the StaveConnector type and x shift, and the extra connector for
-        // DotsBoldBoldDots on the next measures.
+        let mut render_initial_line = false;
+        if let Some(bottom) = bottom_measure {
+            render_initial_line = true;
+            GraphicalMeasure::add_measure_line(g, bottom, line_type, line_position, true);
+            if let Some(top) = top_measure {
+                GraphicalMeasure::add_measure_line(g, top, line_type, line_position, render_initial_line);
+            }
+            let top = top_measure.expect("VexFlowMusicSystem.createSystemLine: bottom measure without top measure");
+            let mut connector_x_shift = 0.0;
+            if line_type == SystemLinesEnum::BoldThinDots
+                && line_position == SystemLinePosition::MeasureBegin
+                && g[top].begin_instructions_width > 0.0
+            {
+                let stave = GraphicalMeasure::get_vf_stave(g, top);
+                connector_x_shift = g.vf[stave].get_modifier_x_shift(0);
+            }
+            GraphicalMeasure::line_to(
+                g,
+                bottom,
+                top,
+                vex_flow_converter::line(line_type, line_position),
+                connector_x_shift,
+            );
+            if line_type == SystemLinesEnum::DotsBoldBoldDots {
+                let bottom_line = g[bottom].parent_staff_line.expect("measure without staff line");
+                let top_line = g[top].parent_staff_line.expect("measure without staff line");
+                // `indexOf` is -1 for a measure not in its staff line: the next index is then 0
+                let next_index = g[bottom_line].measures.iter().position(|&m| m == bottom).map_or(0, |i| i + 1);
+                let next_bottom = g[bottom_line].measures.get(next_index).copied();
+                let next_top = g[top_line].measures.get(next_index).copied();
+                if let (Some(next_bottom), Some(next_top)) = (next_bottom, next_top) {
+                    GraphicalMeasure::line_to(
+                        g,
+                        next_bottom,
+                        next_top,
+                        vex_flow_converter::line(SystemLinesEnum::BoldThinDots, line_position),
+                        0.0,
+                    );
+                    GraphicalMeasure::add_measure_line(
+                        g,
+                        next_bottom,
+                        SystemLinesEnum::BoldThinDots,
+                        line_position,
+                        true,
+                    );
+                }
+            }
+        } else if let Some(top) = top_measure {
+            GraphicalMeasure::add_measure_line(g, top, line_type, line_position, render_initial_line);
+        }
         SystemLine::create(g, line_type, line_position, this, top_measure, bottom_measure)
     }
 
@@ -491,26 +555,15 @@ impl MusicSystem {
         g[this].group_brackets.push(bracket);
     }
 
-    /// The non-VexFlow part of `new VexFlowInstrumentBracket/Brace(first, last, depth)`.
+    /// `new VexFlowInstrumentBracket/Brace(first, last, depth)`.
     fn new_instrument_bracket(
         g: &mut GraphicalMusicSheet,
         first_staff_line: StaffLineIx,
-        _last_staff_line: StaffLineIx,
+        last_staff_line: StaffLineIx,
         is_brace: bool,
-        _depth: usize,
+        depth: usize,
     ) -> InstrumentBracketIx {
-        let ix = InstrumentBracketIx::new(g.instrument_brackets.len());
-        let system_bb = g[g[first_staff_line].parent_music_system].position_and_shape;
-        let bb = g.boxes.create(Some(GraphicalObjectRef::InstrumentBracket(ix)), Some(system_bb), false);
-        g.instrument_brackets.push(InstrumentBracket {
-            position_and_shape: bb,
-            is_brace,
-            visible: true,
-            vf: VexFlowInstrumentBracketPart::default(),
-        });
-        // PHASE B: VexFlowInstrumentBracket constructor: addConnector(first/last measure staves,
-        // BRACKET or BRACE, depth); the box size is set in draw().
-        ix
+        InstrumentBracket::create(g, first_staff_line, last_staff_line, is_brace, depth)
     }
 
     fn find_first_visible_instrument_in_instrumental_group(
