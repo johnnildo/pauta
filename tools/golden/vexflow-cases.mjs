@@ -6,6 +6,8 @@
 //   ["call", target, "method", ...args]      target.method(...args)
 //   ["let", name, target, "method", ...args] env[name] = target.method(...args); ".a.b" reads
 //   ["set", target, "a.b", value]            target.a.b = value
+//   ["each", target, "method", ...args]      el.method(...args) for each el of the array target;
+//                                            a method ".a.b" sets el.a.b = args[0] instead
 //   ["probe", label, target, "method", ...]  records the result; ".a.b" reads a property
 // target: an env name, "VF.Class" (static) or "VF" (the Vex.Flow namespace, for tables.js
 // functions). Args: JSON values, {$: name} (env ref), {$c: "Class.CONST.PATH"} (VF constant),

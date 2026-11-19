@@ -141,6 +141,17 @@ function pageMain(cases, wantSvg) {
           const last = keys.pop();
           const obj = keys.reduce((o, k) => o[k], target(t));
           obj[last] = val(v);
+        } else if (kind === "each") {
+          const [t, m, ...rest] = r;
+          for (const obj of target(t)) {
+            if (m.startsWith(".")) {
+              const keys = m.slice(1).split(".");
+              const last = keys.pop();
+              keys.reduce((o, k) => o[k], obj)[last] = val(rest[0]);
+            } else {
+              obj[m](...rest.map(val));
+            }
+          }
         } else if (kind === "probe") {
           const [label, t, m, ...rest] = r;
           probes.push([label, plain(m.startsWith(".")

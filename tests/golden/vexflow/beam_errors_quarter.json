@@ -1,0 +1,1 @@
+{"name":"beam_errors_quarter","source":"beam.js constructor: quarter notes","ops":[["new","n","StaveNote",{"keys":["c/4"],"duration":"4"}],["new","m","StaveNote",{"keys":["d/4"],"duration":"8"}],["new","b","Beam",[{"$":"n"},{"$":"m"}]]],"calls":[],"measures":[],"probes":[],"error":"Beams can only be applied to notes shorter than a quarter note."}

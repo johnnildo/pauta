@@ -11,6 +11,7 @@
 mod ctx_ops;
 mod flow_ops;
 mod note_ops;
+mod spanner_ops;
 mod stave_ops;
 mod staves_ops;
 
@@ -92,11 +93,11 @@ pub type Getter = fn(&mut Env, &Val, &str) -> Option<OpResult>;
 pub type Setter = fn(&mut Env, &Val, &str, &Val) -> Option<Result<(), OpError>>;
 pub type Constant = fn(&str) -> Option<Val>;
 
-pub const CONSTRUCTORS: &[Construct] = &[stave_ops::construct, flow_ops::construct, staves_ops::construct, note_ops::construct];
-pub const CALLS: &[Method] = &[ctx_ops::call, staves_ops::call, stave_ops::call, flow_ops::call, note_ops::call];
-pub const GETTERS: &[Getter] = &[staves_ops::get, stave_ops::get, flow_ops::get, note_ops::get];
-pub const SETTERS: &[Setter] = &[staves_ops::set, stave_ops::set, note_ops::set];
-pub const CONSTANTS: &[Constant] = &[stave_ops::constant, staves_ops::constant, note_ops::constant];
+pub const CONSTRUCTORS: &[Construct] = &[stave_ops::construct, flow_ops::construct, staves_ops::construct, note_ops::construct, spanner_ops::construct];
+pub const CALLS: &[Method] = &[ctx_ops::call, spanner_ops::call, staves_ops::call, stave_ops::call, flow_ops::call, note_ops::call];
+pub const GETTERS: &[Getter] = &[spanner_ops::get, staves_ops::get, stave_ops::get, flow_ops::get, note_ops::get];
+pub const SETTERS: &[Setter] = &[spanner_ops::set, staves_ops::set, stave_ops::set, note_ops::set];
+pub const CONSTANTS: &[Constant] = &[stave_ops::constant, staves_ops::constant, note_ops::constant, spanner_ops::constant];
 
 impl Val {
     pub fn num(&self) -> Result<f64, OpError> {
@@ -355,6 +356,20 @@ impl Env {
                     self.call(&t, m, &a)?
                 };
                 probes.push((s(1).to_string(), self.plain(&v)));
+            }
+            "each" => {
+                let t = self.target(s(1))?;
+                let m = s(2);
+                let a = args(self, 3)?;
+                let Val::Arr(items) = t else { return unsupported("each on a non-array") };
+                for item in &items {
+                    match m.strip_prefix('.') {
+                        Some(path) => self.set(item, path, &a.first().cloned().unwrap_or(Val::Undefined))?,
+                        None => {
+                            self.call(item, m, &a)?;
+                        }
+                    }
+                }
             }
             _ => return unsupported(format!("op {kind}")),
         }
