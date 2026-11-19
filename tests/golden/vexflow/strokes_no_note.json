@@ -1,0 +1,1 @@
+{"name":"strokes_no_note","source":"strokes.js: draw without a note throws","ops":[["new","st","Stroke",1],["call","st","setContext",{"$":"ctx"}],["call","st","draw"]],"calls":[],"measures":[],"probes":[],"error":"Can't draw stroke without a note and index."}

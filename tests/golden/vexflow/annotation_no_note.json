@@ -1,0 +1,1 @@
+{"name":"annotation_no_note","source":"annotation.js: draw without a note throws","ops":[["new","a","Annotation","x"],["call","a","setContext",{"$":"ctx"}],["call","a","draw"]],"calls":[],"measures":[],"probes":[],"error":"Can't draw text annotation without an attached note."}

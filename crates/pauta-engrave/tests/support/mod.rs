@@ -10,6 +10,7 @@
 
 mod ctx_ops;
 mod flow_ops;
+mod modifier_ops;
 mod note_ops;
 mod stave_ops;
 mod staves_ops;
@@ -92,11 +93,11 @@ pub type Getter = fn(&mut Env, &Val, &str) -> Option<OpResult>;
 pub type Setter = fn(&mut Env, &Val, &str, &Val) -> Option<Result<(), OpError>>;
 pub type Constant = fn(&str) -> Option<Val>;
 
-pub const CONSTRUCTORS: &[Construct] = &[stave_ops::construct, flow_ops::construct, staves_ops::construct, note_ops::construct];
-pub const CALLS: &[Method] = &[ctx_ops::call, staves_ops::call, stave_ops::call, flow_ops::call, note_ops::call];
-pub const GETTERS: &[Getter] = &[staves_ops::get, stave_ops::get, flow_ops::get, note_ops::get];
-pub const SETTERS: &[Setter] = &[staves_ops::set, stave_ops::set, note_ops::set];
-pub const CONSTANTS: &[Constant] = &[stave_ops::constant, staves_ops::constant, note_ops::constant];
+pub const CONSTRUCTORS: &[Construct] = &[stave_ops::construct, flow_ops::construct, staves_ops::construct, modifier_ops::construct, note_ops::construct];
+pub const CALLS: &[Method] = &[ctx_ops::call, staves_ops::call, stave_ops::call, flow_ops::call, modifier_ops::call, note_ops::call];
+pub const GETTERS: &[Getter] = &[staves_ops::get, stave_ops::get, flow_ops::get, modifier_ops::get, note_ops::get];
+pub const SETTERS: &[Setter] = &[staves_ops::set, stave_ops::set, modifier_ops::set, note_ops::set];
+pub const CONSTANTS: &[Constant] = &[stave_ops::constant, staves_ops::constant, modifier_ops::constant, note_ops::constant];
 
 impl Val {
     pub fn num(&self) -> Result<f64, OpError> {
