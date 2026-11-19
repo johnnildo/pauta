@@ -1,18 +1,648 @@
 //! Text measurement matching headless Chrome's SVG text layout (`SVGContext.measureText` calls
 //! `getBBox()` on an SVG `<text>`). No JS counterpart: in VexFlow the browser measures.
+//!
+//! The model, from Blink, Skia and FreeType sources (Chrome 157 on Linux), checked against the
+//! calibration goldens in `tests/golden/text/measure.json` (`tools/golden/text-measure.mjs`):
+//!
+//! - Font size: Blink keeps `floorf(px * 100) / 100` (`FontDescription::EffectiveFontSize`).
+//!   Skia hands FreeType that size truncated to 26.6 (`SkScalarToFDot6`).
+//! - Advances: Chrome asks for slight hinting, for which Skia uses linear metrics, so each
+//!   advance is FreeType's `linearHoriAdvance` (the hmtx advance at the 26.6 size, in 16.16).
+//!   HarfBuzz takes it as is; its own adjustments (kerning, GPOS) are scaled by the `hb_font`
+//!   scale `(int)(size * 65536)`, not the 26.6 size.
+//! - Logical box: the advance sum rounded up to a LayoutUnit (1/64 px) wide, and
+//!   `round(ascent) + round(descent)` of the primary font high (Skia `fAscent`/`fDescent`).
+//! - `getBBox` is the union of that box with the ink bounds of every glyph: Skia glyph bounds,
+//!   i.e. the 26.6 control box of the hinted outline rounded out to whole pixels, placed at the
+//!   glyph's (fractional) pen position. Italics and small sizes often reach past the advance.
+//! - Whitespace collapses as in CSS `white-space: normal`; leading and trailing spaces vanish,
+//!   and an empty result measures 0 x 0.
+//!
+//! The ink bounds are where this falls short: FreeType's light hinting runs the TrueType
+//! bytecode in the vertical direction. That interpreter is not reproduced; vertical extremes are
+//! the unhinted ones rounded to the pixel grid, which is what the hints do for most glyphs but
+//! not all. So the height can be 1-2 px short where a glyph reaches past the ascent or descent
+//! (`Ä`, Times `(`, `_`, `}` ...). Horizontally light hinting leaves outlines alone, apart from
+//! rare moves in italics. Synthetic bold (only fallback glyphs get it) is approximated.
+//!
+//! Fonts are resolved as Chrome does on the machine the goldens came from (Arch Linux with the
+//! Microsoft core fonts, Noto and DejaVu installed): see [`resolve_family`] and
+//! [`SYSTEM_FALLBACK`]. Without Arial or Times New Roman, their metric-compatible Liberation
+//! replacements are used: same advances, different ink bounds.
+
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 
 use crate::render_context::{CssFont, TextMetrics};
 
-pub struct TextMeasurer {}
+pub struct TextMeasurer {
+    db: fontdb::Database,
+    loaded: Mutex<HashMap<fontdb::ID, Option<&'static LoadedFace>>>,
+    selected: Mutex<HashMap<(String, Style), Option<FontRun>>>,
+}
+
+struct LoadedFace {
+    face: rustybuzz::Face<'static>,
+    weight: u16,
+    italic: bool,
+    /// The ascender and descender Skia reads (font units, descender negative).
+    ascender: i32,
+    descender: i32,
+}
+
+/// A face as used for one run: Blink's `FontPlatformData` (face plus synthetic styles).
+#[derive(Clone, Copy)]
+struct FontRun {
+    face: &'static LoadedFace,
+    synthetic_bold: bool,
+    synthetic_italic: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Style {
+    weight: u16,
+    italic: bool,
+}
+
+const REGULAR: Style = Style { weight: 400, italic: false };
+
+/// The installed families a (lower-case) CSS family name may stand for, in order of preference.
+/// The generics are Chrome's default font settings, `times` and `helvetica` fontconfig aliases
+/// that Skia accepts, the others fontconfig's metric-compatible replacements.
+fn resolve_family(name: &str) -> Vec<&str> {
+    match name {
+        "serif" | "times" | "times new roman" => vec!["times new roman", "liberation serif", "tinos"],
+        "sans-serif" | "helvetica" | "arial" => vec!["arial", "liberation sans", "arimo"],
+        _ => vec![name],
+    }
+}
+
+/// Chrome's standard font, used when no family in the list is installed.
+const STANDARD_FAMILY: &str = "serif";
+
+/// What fontconfig offers for characters the CSS families lack, in its order on the reference
+/// machine (`FcFontSort` for the character, without family or style). Blink takes the regular
+/// face and synthesizes bold and italic.
+const SYSTEM_FALLBACK: &[&str] = &["noto sans", "dejavu sans", "freeserif"];
+
+/// Blink's `kBoldThreshold`.
+const BOLD_THRESHOLD: u16 = 600;
 
 impl TextMeasurer {
     /// The process-wide measurer (loading the system fonts is expensive).
     pub fn shared() -> &'static TextMeasurer {
-        static SHARED: std::sync::OnceLock<TextMeasurer> = std::sync::OnceLock::new();
-        SHARED.get_or_init(|| TextMeasurer {})
+        static SHARED: OnceLock<TextMeasurer> = OnceLock::new();
+        SHARED.get_or_init(|| {
+            let mut db = fontdb::Database::new();
+            db.load_system_fonts();
+            TextMeasurer { db, loaded: Mutex::default(), selected: Mutex::default() }
+        })
     }
 
-    pub fn measure(&self, _text: &str, _font: &CssFont) -> TextMetrics {
-        TextMetrics::default()
+    pub fn measure(&self, text: &str, font: &CssFont) -> TextMetrics {
+        let text = collapse_white_space(text);
+        let size = effective_size(font.size_px());
+        if text.is_empty() || size.is_nan() || size <= 0.0 {
+            return TextMetrics::default();
+        }
+        let style = Style { weight: parse_weight(&font.weight), italic: is_italic(&font.style) };
+        let mut families = Vec::new();
+        let mut fonts = Vec::new();
+        for family in parse_family_list(&font.family) {
+            if let Some((name, f)) = self.select_family(&family, style) {
+                families.push(name);
+                fonts.push(f);
+            }
+        }
+        if fonts.is_empty() {
+            let Some((name, f)) = self.select_family(STANDARD_FAMILY, style) else {
+                return TextMetrics::default();
+            };
+            families.push(name);
+            fonts.push(f);
+        }
+        let scale = Scale::new(size);
+
+        let mut layout = Layout::default();
+        for (run_font, run_text) in self.segment(&text, &families, &fonts, style) {
+            layout.shape(run_font, run_text, &scale);
+        }
+
+        let (ascent, descent) = fonts[0].ascent_descent(&scale);
+        let mut left = 0f32;
+        let mut right = (layout.pen as f32 / 65536.0 * 64.0).ceil() / 64.0;
+        let mut top = -ascent;
+        let mut bottom = descent;
+        for ink in &layout.ink {
+            left = left.min(ink.left);
+            right = right.max(ink.right);
+            top = top.min(ink.top);
+            bottom = bottom.max(ink.bottom);
+        }
+        TextMetrics {
+            x: left as f64,
+            y: top as f64,
+            width: (right - left) as f64,
+            height: (bottom - top) as f64,
+        }
+    }
+
+    /// Splits `text` into runs by the font that renders each character.
+    fn segment<'t>(
+        &self,
+        text: &'t str,
+        families: &[String],
+        fonts: &[FontRun],
+        style: Style,
+    ) -> Vec<(FontRun, &'t str)> {
+        let mut runs = Vec::new();
+        let mut start = 0;
+        let mut current: Option<FontRun> = None;
+        for (i, c) in text.char_indices() {
+            let font = self.font_for_char(c, families, fonts, style);
+            if let Some(cur) = current
+                && !std::ptr::eq(cur.face, font.face)
+            {
+                runs.push((cur, &text[start..i]));
+                start = i;
+            }
+            current = Some(font);
+        }
+        if let Some(cur) = current {
+            runs.push((cur, &text[start..]));
+        }
+        runs
+    }
+
+    /// The first CSS family that has `c`, then the regular faces of those families (Blink's
+    /// `FallbackOnStandardFontStyle`), then the system fallback.
+    fn font_for_char(&self, c: char, families: &[String], fonts: &[FontRun], style: Style) -> FontRun {
+        let has = |f: &FontRun| f.face.face.glyph_index(c).is_some();
+        if c == ' ' || c.is_control() {
+            return fonts[0];
+        }
+        if let Some(f) = fonts.iter().find(|f| has(f)) {
+            return *f;
+        }
+        let standard_style = style.weight >= BOLD_THRESHOLD || style.italic;
+        let regular_families = families.iter().filter(|_| standard_style).map(String::as_str);
+        regular_families
+            .chain(SYSTEM_FALLBACK.iter().copied())
+            .filter_map(|family| self.select_face(family, REGULAR))
+            .map(|f| f.synthesized(style))
+            .find(has)
+            .unwrap_or(fonts[0])
+    }
+
+    /// The first installed family `family` stands for, and its face for `style`.
+    fn select_family(&self, family: &str, style: Style) -> Option<(String, FontRun)> {
+        resolve_family(family)
+            .into_iter()
+            .find_map(|name| self.select_face(name, style).map(|f| (name.to_string(), f)))
+    }
+
+    fn select_face(&self, family: &str, style: Style) -> Option<FontRun> {
+        let key = (family.to_string(), style);
+        if let Some(f) = self.selected.lock().unwrap().get(&key) {
+            return *f;
+        }
+        let f = self.match_face(family, style);
+        self.selected.lock().unwrap().insert(key, f);
+        f
+    }
+
+    /// CSS font matching within one family (CSS Fonts 4 §5.2), plus Blink's synthetic bold and
+    /// italic when the chosen face lacks them.
+    fn match_face(&self, family: &str, style: Style) -> Option<FontRun> {
+        let is_italic = |f: &fontdb::FaceInfo| f.style != fontdb::Style::Normal;
+        let candidates: Vec<&fontdb::FaceInfo> = self
+            .db
+            .faces()
+            .filter(|f| f.families.iter().any(|(n, _)| n.eq_ignore_ascii_case(family)))
+            .filter(|f| f.stretch == fontdb::Stretch::Normal)
+            .collect();
+        let same_slope = candidates.iter().any(|f| is_italic(f) == style.italic);
+        let best = candidates
+            .into_iter()
+            .filter(|f| !same_slope || is_italic(f) == style.italic)
+            .min_by_key(|f| weight_rank(style.weight, f.weight.0))?;
+        let face = self.load(best.id)?;
+        Some(FontRun { face, synthetic_bold: false, synthetic_italic: false }.synthesized(style))
+    }
+
+    fn load(&self, id: fontdb::ID) -> Option<&'static LoadedFace> {
+        let mut loaded = self.loaded.lock().unwrap();
+        *loaded.entry(id).or_insert_with(|| {
+            let (source, index) = self.db.face_source(id)?;
+            let data: Vec<u8> = match source {
+                fontdb::Source::File(path) => std::fs::read(path).ok()?,
+                fontdb::Source::Binary(b) | fontdb::Source::SharedFile(_, b) => (*b).as_ref().to_vec(),
+            };
+            // The measurer lives for the whole process, so its fonts may too.
+            let data: &'static [u8] = Box::leak(data.into_boxed_slice());
+            let face = rustybuzz::Face::from_slice(data, index)?;
+            let info = self.db.face(id)?;
+            let (ascender, descender) = skia_ascender_descender(&face);
+            Some(&*Box::leak(Box::new(LoadedFace {
+                face,
+                weight: info.weight.0,
+                italic: info.style != fontdb::Style::Normal,
+                ascender,
+                descender,
+            })))
+        })
+    }
+}
+
+impl FontRun {
+    fn synthesized(self, style: Style) -> FontRun {
+        FontRun {
+            face: self.face,
+            synthetic_bold: style.weight >= BOLD_THRESHOLD && self.face.weight < BOLD_THRESHOLD,
+            synthetic_italic: style.italic && !self.face.italic,
+        }
+    }
+
+    /// Blink's rounded ascent and descent (`FontMetrics::AscentDescentWithHacks`) of Skia's
+    /// float metrics.
+    fn ascent_descent(&self, scale: &Scale) -> (f32, f32) {
+        let upem = self.face.face.units_per_em() as f32;
+        let ascent = -(self.face.ascender as f32) / upem * scale.size;
+        let descent = -(self.face.descender as f32) / upem * scale.size;
+        ((-ascent + 0.5).floor(), (descent + 0.5).floor())
+    }
+}
+
+/// Skia's `generateFontMetrics`: OS/2 typo metrics if `USE_TYPO_METRICS` is set, else FreeType's
+/// `face->ascender`/`descender` (hhea, else OS/2 typo, else OS/2 win).
+fn skia_ascender_descender(face: &ttf_parser::Face) -> (i32, i32) {
+    let os2 = face.tables().os2;
+    if let Some(os2) = os2
+        && os2.use_typographic_metrics()
+    {
+        return (os2.typographic_ascender() as i32, os2.typographic_descender() as i32);
+    }
+    let hhea = face.tables().hhea;
+    if hhea.ascender != 0 || hhea.descender != 0 {
+        return (hhea.ascender as i32, hhea.descender as i32);
+    }
+    match os2 {
+        Some(os2) if os2.typographic_ascender() != 0 || os2.typographic_descender() != 0 => {
+            (os2.typographic_ascender() as i32, os2.typographic_descender() as i32)
+        }
+        Some(os2) => (os2.windows_ascender() as i32, -(os2.windows_descender() as i32)),
+        None => (0, 0),
+    }
+}
+
+/// The size-dependent fixed-point factors.
+struct Scale {
+    /// Blink's effective font size (px).
+    size: f32,
+    /// FreeType's char size in 26.6.
+    size_26_6: i64,
+    /// `hb_font_t` scale (16.16).
+    hb_scale: i64,
+}
+
+impl Scale {
+    fn new(size: f32) -> Scale {
+        Scale { size, size_26_6: (size * 64.0) as i64, hb_scale: (size * 65536.0) as i64 }
+    }
+
+    /// FreeType `x_scale`: `FT_DivFix(size_26_6, upem)`.
+    fn ft_scale(&self, upem: i64) -> i64 {
+        ((self.size_26_6 << 16) + (upem >> 1)) / upem
+    }
+
+    /// HarfBuzz `em_mult`: font units to 16.16 at the `hb_font_t` scale.
+    fn hb_units(&self, v: i64, upem: i64) -> i64 {
+        let mult = (self.hb_scale << 16) / upem;
+        (v * mult + 32768) >> 16
+    }
+}
+
+/// `FT_MulDiv` (rounding, sign-symmetric).
+fn ft_mul_div(a: i64, b: i64, c: i64) -> i64 {
+    let v = (a.abs() * b.abs() + c / 2) / c;
+    if (a < 0) != (b < 0) { -v } else { v }
+}
+
+/// `FT_MulFix`: `a * b / 0x10000`, rounding half away from zero.
+fn ft_mul_fix(a: i64, b: i64) -> i64 {
+    let v = (a.abs() * b.abs() + 0x8000) >> 16;
+    if (a < 0) != (b < 0) { -v } else { v }
+}
+
+#[derive(Default)]
+struct Layout {
+    /// Pen position in 16.16 px.
+    pen: i64,
+    ink: Vec<Ink>,
+}
+
+/// Ink box of one glyph in text coordinates (y down).
+struct Ink {
+    left: f32,
+    right: f32,
+    top: f32,
+    bottom: f32,
+}
+
+impl Layout {
+    fn shape(&mut self, font: FontRun, text: &str, scale: &Scale) {
+        let face = &font.face.face;
+        let upem = face.units_per_em() as i64;
+        let ft_scale = scale.ft_scale(upem);
+        let mut buffer = rustybuzz::UnicodeBuffer::new();
+        buffer.push_str(text);
+        let glyphs = rustybuzz::shape(face, &[], buffer);
+        for (info, pos) in glyphs.glyph_infos().iter().zip(glyphs.glyph_positions()) {
+            let gid = ttf_parser::GlyphId(info.glyph_id as u16);
+            let hmtx = face.glyph_hor_advance(gid).unwrap_or(0) as i64;
+            let advance =
+                ft_mul_div(hmtx, ft_scale, 64) + scale.hb_units(pos.x_advance as i64 - hmtx, upem);
+            if let Some(b) = glyph_bounds(font, gid, ft_scale) {
+                let x = (self.pen + scale.hb_units(pos.x_offset as i64, upem)) as f32 / 65536.0;
+                let y = scale.hb_units(pos.y_offset as i64, upem) as f32 / 65536.0;
+                self.ink.push(Ink {
+                    left: x + b.left as f32,
+                    right: x + b.right as f32,
+                    top: b.top as f32 - y,
+                    bottom: b.bottom as f32 - y,
+                });
+            }
+            self.pen += advance;
+        }
+    }
+}
+
+/// Whole-pixel glyph bounds (y down), as Skia's `SkGlyph` rect.
+struct PixelBounds {
+    left: i64,
+    right: i64,
+    top: i64,
+    bottom: i64,
+}
+
+fn glyph_bounds(font: FontRun, gid: ttf_parser::GlyphId, ft_scale: i64) -> Option<PixelBounds> {
+    struct Points(Vec<(f32, f32)>);
+    impl ttf_parser::OutlineBuilder for Points {
+        fn move_to(&mut self, x: f32, y: f32) {
+            self.0.push((x, y));
+        }
+        fn line_to(&mut self, x: f32, y: f32) {
+            self.0.push((x, y));
+        }
+        fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+            self.0.extend([(x1, y1), (x, y)]);
+        }
+        fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+            self.0.extend([(x1, y1), (x2, y2), (x, y)]);
+        }
+        fn close(&mut self) {}
+    }
+    let face = &font.face.face;
+    let mut points = Points(Vec::new());
+    face.outline_glyph(gid, &mut points)?;
+    // FreeType places TrueType outlines so that their left edge is at the hmtx side bearing,
+    // whatever the glyf bounding box says.
+    let shift = match (face.tables().glyf, face.glyph_bounding_box(gid), face.glyph_hor_side_bearing(gid)) {
+        (Some(_), Some(bbox), Some(lsb)) => ft_mul_fix(bbox.x_min as i64 - lsb as i64, ft_scale),
+        _ => 0,
+    };
+    let (mut x_min, mut x_max, mut y_min, mut y_max) = (i64::MAX, i64::MIN, i64::MAX, i64::MIN);
+    for &(x, y) in &points.0 {
+        let x = ft_mul_fix(x.round() as i64, ft_scale) - shift;
+        let y = ft_mul_fix(y.round() as i64, ft_scale);
+        // Synthetic italic: Skia's skewX of -1/4 becomes FreeType's transform x += y / 4.
+        let x = if font.synthetic_italic { x + ft_mul_fix(y, 0x4000) } else { x };
+        x_min = x_min.min(x);
+        x_max = x_max.max(x);
+        y_min = y_min.min(y);
+        y_max = y_max.max(y);
+    }
+    if x_min >= x_max || y_min >= y_max {
+        return None;
+    }
+    if font.synthetic_bold {
+        // Skia emboldens by 1/24 em (FT_Outline_Embolden); growing evenly on all sides fits
+        // the goldens best.
+        let half = ft_mul_fix(face.units_per_em() as i64, ft_scale) / 48;
+        (x_min, x_max, y_min, y_max) = (x_min - half, x_max + half, y_min - half, y_max + half);
+    }
+    let grid = |v: i64| (v + 32) & !63;
+    Some(PixelBounds {
+        left: x_min >> 6,
+        right: (x_max + 63) >> 6,
+        top: -(grid(y_max) >> 6),
+        bottom: -(grid(y_min) >> 6),
+    })
+}
+
+/// Blink's `FontDescription::EffectiveFontSize`.
+fn effective_size(px: f64) -> f32 {
+    ((px as f32) * 100.0).floor() / 100.0
+}
+
+/// CSS `white-space: normal` on a single line: runs of white space become one space, and the
+/// line's leading and trailing spaces are removed.
+fn collapse_white_space(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut pending_space = false;
+    for c in text.chars() {
+        if matches!(c, ' ' | '\t' | '\n' | '\r') {
+            pending_space = !out.is_empty();
+        } else {
+            if pending_space {
+                out.push(' ');
+                pending_space = false;
+            }
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The `font-family` list: comma-separated, optionally quoted, case-insensitive.
+fn parse_family_list(family: &str) -> Vec<String> {
+    family
+        .split(',')
+        .map(|f| f.trim().trim_matches(|c| c == '"' || c == '\'').trim().to_lowercase())
+        .filter(|f| !f.is_empty())
+        .collect()
+}
+
+/// `bolder`/`lighter` are relative to the parent's `normal`.
+fn parse_weight(weight: &str) -> u16 {
+    match weight.trim() {
+        "bold" | "bolder" => 700,
+        "lighter" => 100,
+        w => w.parse::<f64>().ok().filter(|w| (1.0..=1000.0).contains(w)).map_or(400, |w| w as u16),
+    }
+}
+
+fn is_italic(style: &str) -> bool {
+    let s = style.trim();
+    s == "italic" || s.starts_with("oblique")
+}
+
+/// Preference of an available weight for a desired one (CSS Fonts 4 §5.2), lowest first.
+fn weight_rank(desired: u16, available: u16) -> (u8, u16) {
+    let (d, a) = (desired, available);
+    if a == d {
+        (0, 0)
+    } else if (400..=500).contains(&d) {
+        if a > d && a <= 500 {
+            (1, a - d)
+        } else if a < d {
+            (2, d - a)
+        } else {
+            (3, a - d)
+        }
+    } else if (d < 400) == (a < d) {
+        (1, a.abs_diff(d))
+    } else {
+        (2, a.abs_diff(d))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Samples of `tests/golden/text/measure.json` that this model misses, all through the
+    /// TrueType hinting it does not run (see the module docs):
+    /// - height 1-2 px short: vertical hints push `Ä`, Times `(` `)` `[` `}`, `_` and Times `q`
+    ///   at 16 px past the rounded outline;
+    /// - width off by 1 px: italic hints move Times bold italic `z` (or `s`) horizontally.
+    const KNOWN_MISSES: &[(&str, &str, &str, &str, &str)] = &[
+        ("Ä", "Arial", "12pt", "normal", "normal"),
+        ("Ä", "Arial", "8pt", "bold", "normal"),
+        ("Ä", "Arial", "12pt", "bold", "normal"),
+        ("Ä", "Arial", "12pt", "normal", "italic"),
+        ("Ä", "Arial", "8pt", "bold", "italic"),
+        ("Ä", "Arial", "9pt", "bold", "italic"),
+        ("Ä", "Arial", "12pt", "bold", "italic"),
+        ("_", "Arial", "16px", "normal", "normal"),
+        ("_", "Arial", "16px", "normal", "italic"),
+        ("(", "Times New Roman", "7.142857142857143pt", "normal", "normal"),
+        ("Ä", "Times New Roman", "7.142857142857143pt", "normal", "normal"),
+        ("Andante (q = 72)", "Times New Roman", "7.142857142857143pt", "normal", "normal"),
+        ("(", "Times New Roman", "8pt", "normal", "normal"),
+        ("Andante (q = 72)", "Times New Roman", "8pt", "normal", "normal"),
+        ("Ä", "Times New Roman", "9pt", "normal", "normal"),
+        ("(", "Times New Roman", "11pt", "normal", "normal"),
+        ("Andante (q = 72)", "Times New Roman", "11pt", "normal", "normal"),
+        ("q = 120", "Times New Roman", "12pt", "normal", "normal"),
+        ("(", "Times New Roman", "12pt", "normal", "normal"),
+        ("[1.]", "Times New Roman", "12pt", "normal", "normal"),
+        ("Allegro con brio", "Times New Roman", "12pt", "normal", "normal"),
+        ("Cmaj7", "Times New Roman", "12pt", "normal", "normal"),
+        ("Ä", "Times New Roman", "12pt", "normal", "normal"),
+        ("yjgpq", "Times New Roman", "12pt", "normal", "normal"),
+        ("Andante (q = 72)", "Times New Roman", "12pt", "normal", "normal"),
+        ("(", "Times New Roman", "7pt", "bold", "normal"),
+        ("Ä", "Times New Roman", "7pt", "bold", "normal"),
+        ("Andante (q = 72)", "Times New Roman", "7pt", "bold", "normal"),
+        ("(", "Times New Roman", "7.142857142857143pt", "bold", "normal"),
+        ("Ä", "Times New Roman", "7.142857142857143pt", "bold", "normal"),
+        ("Andante (q = 72)", "Times New Roman", "7.142857142857143pt", "bold", "normal"),
+        ("(", "Times New Roman", "8pt", "bold", "normal"),
+        ("Ä", "Times New Roman", "8pt", "bold", "normal"),
+        ("Andante (q = 72)", "Times New Roman", "8pt", "bold", "normal"),
+        ("q = 120", "Times New Roman", "12pt", "bold", "normal"),
+        ("(", "Times New Roman", "12pt", "bold", "normal"),
+        ("[1.]", "Times New Roman", "12pt", "bold", "normal"),
+        ("Allegro con brio", "Times New Roman", "12pt", "bold", "normal"),
+        ("Cmaj7", "Times New Roman", "12pt", "bold", "normal"),
+        ("Ä", "Times New Roman", "12pt", "bold", "normal"),
+        ("yjgpq", "Times New Roman", "12pt", "bold", "normal"),
+        ("Andante (q = 72)", "Times New Roman", "12pt", "bold", "normal"),
+        ("Ä", "Times New Roman", "6pt", "normal", "italic"),
+        ("(", "Times New Roman", "8pt", "normal", "italic"),
+        ("Andante (q = 72)", "Times New Roman", "8pt", "normal", "italic"),
+        ("(", "Times New Roman", "11pt", "normal", "italic"),
+        ("Andante (q = 72)", "Times New Roman", "11pt", "normal", "italic"),
+        ("(", "Times New Roman", "12pt", "normal", "italic"),
+        ("Andante (q = 72)", "Times New Roman", "12pt", "normal", "italic"),
+        ("Ä", "Times New Roman", "6pt", "bold", "italic"),
+        ("(", "Times New Roman", "8pt", "bold", "italic"),
+        ("[1.]", "Times New Roman", "8pt", "bold", "italic"),
+        ("sfz", "Times New Roman", "8pt", "bold", "italic"),
+        ("Ä", "Times New Roman", "8pt", "bold", "italic"),
+        ("Andante (q = 72)", "Times New Roman", "8pt", "bold", "italic"),
+        ("sfz", "Times New Roman", "16pt", "bold", "italic"),
+        (")", "Times New Roman", "16px", "normal", "normal"),
+        ("_", "Times New Roman", "16px", "normal", "normal"),
+        ("q", "Times New Roman", "16px", "normal", "normal"),
+        ("}", "Times New Roman", "16px", "normal", "normal"),
+        (")", "Times New Roman", "16px", "bold", "normal"),
+        ("_", "Times New Roman", "16px", "bold", "normal"),
+        ("q", "Times New Roman", "16px", "bold", "normal"),
+        ("}", "Times New Roman", "16px", "bold", "normal"),
+        (")", "Times New Roman", "16px", "normal", "italic"),
+        ("_", "Times New Roman", "16px", "normal", "italic"),
+        ("}", "Times New Roman", "16px", "normal", "italic"),
+        ("(", "times", "12pt", "normal", "italic"),
+        ("(", "Serif", "15pt", "normal", "italic"),
+    ];
+
+    fn reference_fonts_installed() -> bool {
+        let m = TextMeasurer::shared();
+        ["arial", "times new roman", "noto sans", "dejavu sans"]
+            .iter()
+            .all(|f| m.match_face(f, REGULAR).is_some())
+    }
+
+    #[test]
+    fn matches_chrome_calibration_goldens() {
+        if !reference_fonts_installed() {
+            eprintln!("skipped: the goldens need Arial, Times New Roman, Noto Sans and DejaVu Sans");
+            return;
+        }
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden/text/measure.json");
+        let golden: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let measurer = TextMeasurer::shared();
+        let mut failures = Vec::new();
+        let mut max_error = 0f64;
+        let mut known = 0;
+        for sample in golden["measures"].as_array().unwrap() {
+            let s = |i: usize| sample[i].as_str().unwrap();
+            let n = |i: usize| sample[i].as_f64().unwrap();
+            let font = CssFont { family: s(1).into(), size: s(2).into(), weight: s(3).into(), style: s(4).into() };
+            let got = measurer.measure(s(0), &font);
+            let ok = (got.width - n(7)).abs() <= 1e-3 && got.height == n(8);
+            if KNOWN_MISSES.contains(&(s(0), s(1), s(2), s(3), s(4))) {
+                known += 1;
+                assert!((got.width - n(7)).abs() <= 1.0 + 1e-3 && (got.height - n(8)).abs() <= 2.0, "{sample}: {got:?}");
+                continue;
+            }
+            max_error = max_error.max((got.width - n(7)).abs());
+            if !ok {
+                failures.push(format!("{sample}: got {got:?}"));
+            }
+        }
+        assert_eq!(known, KNOWN_MISSES.len(), "a known miss is no longer in the goldens");
+        assert!(failures.is_empty(), "{} mismatches:\n{}", failures.len(), failures.join("\n"));
+        assert!(max_error <= 1e-3, "max width error {max_error}");
+    }
+
+    #[test]
+    fn collapses_white_space() {
+        assert_eq!(collapse_white_space("  a \t\n b  "), "a b");
+        assert_eq!(collapse_white_space(" \t "), "");
+        assert_eq!(collapse_white_space("a\u{a0}b"), "a\u{a0}b");
+    }
+
+    #[test]
+    fn effective_size_floors_to_hundredths() {
+        assert_eq!(effective_size(40.0 / 3.0), 13.33);
+        assert_eq!(effective_size(9.25), 9.25);
+    }
+
+    #[test]
+    fn parses_family_lists() {
+        assert_eq!(parse_family_list("\"Times New Roman\", 'Arial' ,serif"), ["times new roman", "arial", "serif"]);
     }
 }
