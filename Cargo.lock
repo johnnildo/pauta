@@ -232,6 +232,7 @@ name = "pauta"
 version = "0.1.0"
 dependencies = [
  "indexmap",
+ "pauta-engrave",
  "regex",
  "roxmltree",
  "serde_json",
