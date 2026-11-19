@@ -119,3 +119,14 @@ Chrome and writes `tests/golden/vexflow/<case>.json` (committed). Text calibrati
 - 18-Nov-2026: pauta-engrave foundation: tables, music, element, glyph, bounding boxes, the `Vf`
   arena with stubs for the whole scope, the stave side (stave, barline, clef, key and time
   signature), RecordingContext and the golden runner (48 cases, all matching).
+- 18-Nov-2026: pauta-engrave stave level: repetitions, sections, tempos, texts, voltas, stave
+  connectors, multi-measure rests, tab staves; debug raster backend (`raster` feature) and
+  `tools/golden/compare-png.sh`. 83 golden cases, all matching. `multimeasurerest.rs` reads the
+  whole-rest metrics from the tables until `notehead.rs` exists (`TODO(port)`).
+
+## Known engrave mismatches
+
+Cases or behaviours of pauta-engrave that do not match the original, with the cause.
+
+- None in the stave-level classes (`staves.mjs` cases and the five stave cases of
+  `vexflow-cases.mjs`).

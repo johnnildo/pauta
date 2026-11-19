@@ -231,3 +231,6 @@ an `Element`: it would draw ids.
   know) and list them in `CONSTRUCTORS`/`CALLS`/`GETTERS`/`SETTERS`/`CONSTANTS` in
   `support/mod.rs`. `Val` has variants for every arena id (`Val::Note(NoteId)`, ...) and
   `Val::Host` for caller-owned structs.
+- To look at a case, `tools/golden/compare-png.sh <case>...` writes `<case>.chrome.png`
+  (headless Chrome on the original SVG) and `<case>.pauta.png` (the port through the
+  interpreter and the debug raster backend, `raster` feature) into `~/tmp/pauta-m2-compare/`.
