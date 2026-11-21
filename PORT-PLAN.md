@@ -297,6 +297,11 @@ Chrome and writes `tests/golden/vexflow/<case>.json` (committed). Text calibrati
   and its two variants, MuzioClementi_SonatinaOpus36No3_Part2), a glyph x position in a string
   number (Brahms_violin_concerto, probably the advance width), a curved 1.5 px stroke whose outline comes from tiny-skia's older
   SkStroke port (test_tab_x-alignment_triplet_plus_bend).
+- 21-Nov-2026: text widths. Canvas text (OSMD label widths, the skyline canvas) is shaped word by
+  word as Blink's CachingWordShaper does, so kerning pairs with a space do not apply; CJK falls
+  back to Noto Sans CJK; SVG text is measured at the page's screen scale (a fractional page height
+  scales by slightly under 1, which lowers the effective font size by 0.01 px). Samples: boxes
+  259/259, calls 258/259; the rest is Dichterliebe01 (a tie y, not text).
 
 - 18-Nov-2026: pauta-engrave foundation: tables, music, element, glyph, bounding boxes, the `Vf`
   arena with stubs for the whole scope, the stave side (stave, barline, clef, key and time
