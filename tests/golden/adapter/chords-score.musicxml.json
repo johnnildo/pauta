@@ -1,0 +1,1045 @@
+{
+ "osmdVersion": "1.9.7-release",
+ "width": 1200,
+ "keyFifths": 0,
+ "measureStarts": [
+  0,
+  4,
+  8
+ ],
+ "steps": [
+  {
+   "step": 0,
+   "measure": 0,
+   "cursor": {
+    "page": 1,
+    "top": 166.5,
+    "left": 178.044,
+    "width": 30,
+    "height": 120
+   },
+   "notes": [
+    {
+     "midiPitch": 72,
+     "isRest": false,
+     "isTiedContinuation": false,
+     "ornamentType": null,
+     "staffIndex": 0,
+     "isGrace": false,
+     "durationBeats": 1
+    },
+    {
+     "midiPitch": 76,
+     "isRest": false,
+     "isTiedContinuation": false,
+     "ornamentType": null,
+     "staffIndex": 0,
+     "isGrace": false,
+     "durationBeats": 1
+    },
+    {
+     "midiPitch": 79,
+     "isRest": false,
+     "isTiedContinuation": false,
+     "ornamentType": null,
+     "staffIndex": 0,
+     "isGrace": false,
+     "durationBeats": 1
+    },
+    {
+     "midiPitch": 48,
+     "isRest": false,
+     "isTiedContinuation": false,
+     "ornamentType": null,
+     "staffIndex": 1,
+     "isGrace": false,
+     "durationBeats": 1
+    }
+   ],
+   "heads": [
+    {
+     "pitch": 72,
+     "id": "auto1018",
+     "index": 0,
+     "x": 187.035,
+     "xShift": 0,
+     "y": 181.5,
+     "absX": 187.035,
+     "width": 12.0182,
+     "lineSpacing": 10
+    },
+    {
+     "pitch": 76,
+     "id": "auto1018",
+     "index": 1,
+     "x": 187.035,
+     "xShift": 0,
+     "y": 171.5,
+     "absX": 187.035,
+     "width": 12.0182,
+     "lineSpacing": 10
+    },
+    {
+     "pitch": 79,
+     "id": "auto1018",
+     "index": 2,
+     "x": 187.035,
+     "xShift": 0,
+     "y": 161.5,
+     "absX": 187.035,
+     "width": 12.0182,
+     "lineSpacing": 10
+    },
+    {
+     "pitch": 48,
+     "id": "auto1051",
+     "index": 0,
+     "x": 187.035,
+     "xShift": 0,
+     "y": 271.5,
+     "absX": 187.035,
+     "width": 12.0182,
+     "lineSpacing": 10
+    }
+   ],
+   "overlays": [
+    {
+     "pitch": 69,
+     "cx": 187.035,
+     "cy": 191.5
+    },
+    {
+     "pitch": 71,
+     "cx": 187.035,
+     "cy": 186.5
+    },
+    {
+     "pitch": 73,
+     "cx": 187.035,
+     "cy": 181.5
+    },
+    {
+     "pitch": 74,
+     "cx": 187.035,
+     "cy": 176.5
+    },
+    {
+     "pitch": 76,
+     "cx": 187.035,
+     "cy": 171.5
+    }
+   ]
+  },
+  {
+   "step": 1,
+   "measure": 0,
+   "cursor": {
+    "page": 1,
+    "top": 166.5,
+    "left": 218.514,
+    "width": 30,
+    "height": 120
+   },
+   "notes": [
+    {
+     "midiPitch": 72,
+     "isRest": false,
+     "isTiedContinuation": false,
+     "ornamentType": null,
+     "staffIndex": 0,
+     "isGrace": false,
+     "durationBeats": 1
+    },
+    {
+     "midiPitch": 12,
+     "isRest": true,
+     "isTiedContinuation": false,
+     "ornamentType": null,
+     "staffIndex": 1,
+     "isGrace": false,
+     "durationBeats": 1
+    }
+   ],
+   "heads": [
+    {
+     "pitch": 72,
+     "id": "auto1032",
+     "index": 0,
+     "x": 229.1654,
+     "xShift": 0,
+     "y": 181.5,
+     "absX": 229.1654,
+     "width": 12.0182,
+     "lineSpacing": 10
+    }
+   ],
+   "overlays": [
+    {
+     "pitch": 69,
+     "cx": 229.1654,
+     "cy": 191.5
+    },
+    {
+     "pitch": 71,
+     "cx": 229.1654,
+     "cy": 186.5
+    },
+    {
+     "pitch": 73,
+     "cx": 229.1654,
+     "cy": 181.5
+    },
+    {
+     "pitch": 74,
+     "cx": 229.1654,
+     "cy": 176.5
+    },
+    {
+     "pitch": 76,
+     "cx": 229.1654,
+     "cy": 171.5
+    }
+   ]
+  },
+  {
+   "step": 2,
+   "measure": 0,
+   "cursor": {
+    "page": 1,
+    "top": 166.5,
+    "left": 260.78,
+    "width": 30,
+    "height": 120
+   },
+   "notes": [
+    {
+     "midiPitch": 72,
+     "isRest": false,
+     "isTiedContinuation": false,
+     "ornamentType": null,
+     "staffIndex": 0,
+     "isGrace": false,
+     "durationBeats": 1
+    },
+    {
+     "midiPitch": 12,
+     "isRest": true,
+     "isTiedContinuation": false,
+     "ornamentType": null,
+     "staffIndex": 1,
+     "isGrace": false,
+     "durationBeats": 1
+    }
+   ],
+   "heads": [
+    {
+     "pitch": 72,
+     "id": "auto1038",
+     "index": 0,
+     "x": 271.2958,
+     "xShift": 0,
+     "y": 181.5,
+     "absX": 271.2958,
+     "width": 12.0182,
+     "lineSpacing": 10
+    }
+   ],
+   "overlays": [
+    {
+     "pitch": 69,
+     "cx": 271.2958,
+     "cy": 191.5
+    },
+    {
+     "pitch": 71,
+     "cx": 271.2958,
+     "cy": 186.5
+    },
+    {
+     "pitch": 73,
+     "cx": 271.2958,
+     "cy": 181.5
+    },
+    {
+     "pitch": 74,
+     "cx": 271.2958,
+     "cy": 176.5
+    },
+    {
+     "pitch": 76,
+     "cx": 271.2958,
+     "cy": 171.5
+    }
+   ]
+  },
+  {
+   "step": 3,
+   "measure": 0,
+   "cursor": {
+    "page": 1,
+    "top": 166.5,
+    "left": 303.047,
+    "width": 30,
+    "height": 120
+   },
+   "notes": [
+    {
+     "midiPitch": 72,
+     "isRest": false,
+     "isTiedContinuation": false,
+     "ornamentType": null,
+     "staffIndex": 0,
+     "isGrace": false,
+     "durationBeats": 1
+    },
+    {
+     "midiPitch": 12,
+     "isRest": true,
+     "isTiedContinuation": false,
+     "ornamentType": null,
+     "staffIndex": 1,
+     "isGrace": false,
+     "durationBeats": 1
+    }
+   ],
+   "heads": [
+    {
+     "pitch": 72,
+     "id": "auto1044",
+     "index": 0,
+     "x": 313.4262,
+     "xShift": 0,
+     "y": 181.5,
+     "absX": 313.4262,
+     "width": 12.0182,
+     "lineSpacing": 10
+    }
+   ],
+   "overlays": [
+    {
+     "pitch": 69,
+     "cx": 313.4262,
+     "cy": 191.5
+    },
+    {
+     "pitch": 71,
+     "cx": 313.4262,
+     "cy": 186.5
+    },
+    {
+     "pitch": 73,
+     "cx": 313.4262,
+     "cy": 181.5
+    },
+    {
+     "pitch": 74,
+     "cx": 313.4262,
+     "cy": 176.5
+    },
+    {
+     "pitch": 76,
+     "cx": 313.4262,
+     "cy": 171.5
+    }
+   ]
+  },
+  {
+   "step": 4,
+   "measure": 1,
+   "cursor": {
+    "page": 1,
+    "top": 166.5,
+    "left": 362.111,
+    "width": 30,
+    "height": 120
+   },
+   "notes": [
+    {
+     "midiPitch": 79,
+     "isRest": false,
+     "isTiedContinuation": false,
+     "ornamentType": null,
+     "staffIndex": 0,
+     "isGrace": false,
+     "durationBeats": 1
+    },
+    {
+     "midiPitch": 55,
+     "isRest": false,
+     "isTiedContinuation": false,
+     "ornamentType": null,
+     "staffIndex": 1,
+     "isGrace": false,
+     "durationBeats": 1
+    },
+    {
+     "midiPitch": 59,
+     "isRest": false,
+     "isTiedContinuation": false,
+     "ornamentType": null,
+     "staffIndex": 1,
+     "isGrace": false,
+     "durationBeats": 1
+    },
+    {
+     "midiPitch": 62,
+     "isRest": false,
+     "isTiedContinuation": false,
+     "ornamentType": null,
+     "staffIndex": 1,
+     "isGrace": false,
+     "durationBeats": 1
+    }
+   ],
+   "heads": [
+    {
+     "pitch": 79,
+     "id": "auto1076",
+     "index": 0,
+     "x": 371.1019,
+     "xShift": 0,
+     "y": 161.5,
+     "absX": 371.1019,
+     "width": 12.0182,
+     "lineSpacing": 10
+    },
+    {
+     "pitch": 55,
+     "id": "auto1101",
+     "index": 0,
+     "x": 371.1019,
+     "xShift": 0,
+     "y": 251.5,
+     "absX": 371.1019,
+     "width": 12.0182,
+     "lineSpacing": 10
+    },
+    {
+     "pitch": 59,
+     "id": "auto1101",
+     "index": 1,
+     "x": 371.1019,
+     "xShift": 0,
+     "y": 241.5,
+     "absX": 371.1019,
+     "width": 12.0182,
+     "lineSpacing": 10
+    },
+    {
+     "pitch": 62,
+     "id": "auto1101",
+     "index": 2,
+     "x": 371.1019,
+     "xShift": 0,
+     "y": 231.5,
+     "absX": 371.1019,
+     "width": 12.0182,
+     "lineSpacing": 10
+    }
+   ],
+   "overlays": [
+    {
+     "pitch": 76,
+     "cx": 371.1019,
+     "cy": 171.5
+    },
+    {
+     "pitch": 78,
+     "cx": 371.1019,
+     "cy": 166.5
+    },
+    {
+     "pitch": 80,
+     "cx": 371.1019,
+     "cy": 161.5
+    },
+    {
+     "pitch": 81,
+     "cx": 371.1019,
+     "cy": 156.5
+    },
+    {
+     "pitch": 83,
+     "cx": 371.1019,
+     "cy": 151.5
+    }
+   ]
+  },
+  {
+   "step": 5,
+   "measure": 1,
+   "cursor": {
+    "page": 1,
+    "top": 166.5,
+    "left": 395.706,
+    "width": 30,
+    "height": 120
+   },
+   "notes": [
+    {
+     "midiPitch": 72,
+     "isRest": false,
+     "isTiedContinuation": false,
+     "ornamentType": null,
+     "staffIndex": 0,
+     "isGrace": false,
+     "durationBeats": 1
+    },
+    {
+     "midiPitch": 12,
+     "isRest": true,
+     "isTiedContinuation": false,
+     "ornamentType": null,
+     "staffIndex": 1,
+     "isGrace": false,
+     "durationBeats": 1
+    }
+   ],
+   "heads": [
+    {
+     "pitch": 72,
+     "id": "auto1082",
+     "index": 0,
+     "x": 406.3519,
+     "xShift": 0,
+     "y": 181.5,
+     "absX": 406.3519,
+     "width": 12.0182,
+     "lineSpacing": 10
+    }
+   ],
+   "overlays": [
+    {
+     "pitch": 69,
+     "cx": 406.3519,
+     "cy": 191.5
+    },
+    {
+     "pitch": 71,
+     "cx": 406.3519,
+     "cy": 186.5
+    },
+    {
+     "pitch": 73,
+     "cx": 406.3519,
+     "cy": 181.5
+    },
+    {
+     "pitch": 74,
+     "cx": 406.3519,
+     "cy": 176.5
+    },
+    {
+     "pitch": 76,
+     "cx": 406.3519,
+     "cy": 171.5
+    }
+   ]
+  },
+  {
+   "step": 6,
+   "measure": 1,
+   "cursor": {
+    "page": 1,
+    "top": 166.5,
+    "left": 431.097,
+    "width": 30,
+    "height": 120
+   },
+   "notes": [
+    {
+     "midiPitch": 72,
+     "isRest": false,
+     "isTiedContinuation": false,
+     "ornamentType": null,
+     "staffIndex": 0,
+     "isGrace": false,
+     "durationBeats": 1
+    },
+    {
+     "midiPitch": 12,
+     "isRest": true,
+     "isTiedContinuation": false,
+     "ornamentType": null,
+     "staffIndex": 1,
+     "isGrace": false,
+     "durationBeats": 1
+    }
+   ],
+   "heads": [
+    {
+     "pitch": 72,
+     "id": "auto1088",
+     "index": 0,
+     "x": 441.6019,
+     "xShift": 0,
+     "y": 181.5,
+     "absX": 441.6019,
+     "width": 12.0182,
+     "lineSpacing": 10
+    }
+   ],
+   "overlays": [
+    {
+     "pitch": 69,
+     "cx": 441.6019,
+     "cy": 191.5
+    },
+    {
+     "pitch": 71,
+     "cx": 441.6019,
+     "cy": 186.5
+    },
+    {
+     "pitch": 73,
+     "cx": 441.6019,
+     "cy": 181.5
+    },
+    {
+     "pitch": 74,
+     "cx": 441.6019,
+     "cy": 176.5
+    },
+    {
+     "pitch": 76,
+     "cx": 441.6019,
+     "cy": 171.5
+    }
+   ]
+  },
+  {
+   "step": 7,
+   "measure": 1,
+   "cursor": {
+    "page": 1,
+    "top": 166.5,
+    "left": 466.489,
+    "width": 30,
+    "height": 120
+   },
+   "notes": [
+    {
+     "midiPitch": 72,
+     "isRest": false,
+     "isTiedContinuation": false,
+     "ornamentType": null,
+     "staffIndex": 0,
+     "isGrace": false,
+     "durationBeats": 1
+    },
+    {
+     "midiPitch": 12,
+     "isRest": true,
+     "isTiedContinuation": false,
+     "ornamentType": null,
+     "staffIndex": 1,
+     "isGrace": false,
+     "durationBeats": 1
+    }
+   ],
+   "heads": [
+    {
+     "pitch": 72,
+     "id": "auto1094",
+     "index": 0,
+     "x": 476.8519,
+     "xShift": 0,
+     "y": 181.5,
+     "absX": 476.8519,
+     "width": 12.0182,
+     "lineSpacing": 10
+    }
+   ],
+   "overlays": [
+    {
+     "pitch": 69,
+     "cx": 476.8519,
+     "cy": 191.5
+    },
+    {
+     "pitch": 71,
+     "cx": 476.8519,
+     "cy": 186.5
+    },
+    {
+     "pitch": 73,
+     "cx": 476.8519,
+     "cy": 181.5
+    },
+    {
+     "pitch": 74,
+     "cx": 476.8519,
+     "cy": 176.5
+    },
+    {
+     "pitch": 76,
+     "cx": 476.8519,
+     "cy": 171.5
+    }
+   ]
+  },
+  {
+   "step": 8,
+   "measure": 2,
+   "cursor": {
+    "page": 1,
+    "top": 166.5,
+    "left": 518.678,
+    "width": 30,
+    "height": 120
+   },
+   "notes": [
+    {
+     "midiPitch": 76,
+     "isRest": false,
+     "isTiedContinuation": false,
+     "ornamentType": null,
+     "staffIndex": 0,
+     "isGrace": false,
+     "durationBeats": 1
+    },
+    {
+     "midiPitch": 79,
+     "isRest": false,
+     "isTiedContinuation": false,
+     "ornamentType": null,
+     "staffIndex": 0,
+     "isGrace": false,
+     "durationBeats": 1
+    },
+    {
+     "midiPitch": 48,
+     "isRest": false,
+     "isTiedContinuation": false,
+     "ornamentType": null,
+     "staffIndex": 1,
+     "isGrace": false,
+     "durationBeats": 1
+    },
+    {
+     "midiPitch": 52,
+     "isRest": false,
+     "isTiedContinuation": false,
+     "ornamentType": null,
+     "staffIndex": 1,
+     "isGrace": false,
+     "durationBeats": 1
+    },
+    {
+     "midiPitch": 55,
+     "isRest": false,
+     "isTiedContinuation": false,
+     "ornamentType": null,
+     "staffIndex": 1,
+     "isGrace": false,
+     "durationBeats": 1
+    }
+   ],
+   "heads": [
+    {
+     "pitch": 76,
+     "id": "auto1134",
+     "index": 0,
+     "x": 527.6687,
+     "xShift": 0,
+     "y": 171.5,
+     "absX": 527.6687,
+     "width": 12.0182,
+     "lineSpacing": 10
+    },
+    {
+     "pitch": 79,
+     "id": "auto1134",
+     "index": 1,
+     "x": 527.6687,
+     "xShift": 0,
+     "y": 161.5,
+     "absX": 527.6687,
+     "width": 12.0182,
+     "lineSpacing": 10
+    },
+    {
+     "pitch": 48,
+     "id": "auto1163",
+     "index": 0,
+     "x": 527.6687,
+     "xShift": 0,
+     "y": 271.5,
+     "absX": 527.6687,
+     "width": 12.0182,
+     "lineSpacing": 10
+    },
+    {
+     "pitch": 52,
+     "id": "auto1163",
+     "index": 1,
+     "x": 527.6687,
+     "xShift": 0,
+     "y": 261.5,
+     "absX": 527.6687,
+     "width": 12.0182,
+     "lineSpacing": 10
+    },
+    {
+     "pitch": 55,
+     "id": "auto1163",
+     "index": 2,
+     "x": 527.6687,
+     "xShift": 0,
+     "y": 251.5,
+     "absX": 527.6687,
+     "width": 12.0182,
+     "lineSpacing": 10
+    }
+   ],
+   "overlays": [
+    {
+     "pitch": 73,
+     "cx": 527.6687,
+     "cy": 181.5
+    },
+    {
+     "pitch": 75,
+     "cx": 527.6687,
+     "cy": 176.5
+    },
+    {
+     "pitch": 77,
+     "cx": 527.6687,
+     "cy": 166.5
+    },
+    {
+     "pitch": 78,
+     "cx": 527.6687,
+     "cy": 166.5
+    },
+    {
+     "pitch": 80,
+     "cx": 527.6687,
+     "cy": 161.5
+    }
+   ]
+  },
+  {
+   "step": 9,
+   "measure": 2,
+   "cursor": {
+    "page": 1,
+    "top": 166.5,
+    "left": 552.272,
+    "width": 30,
+    "height": 120
+   },
+   "notes": [
+    {
+     "midiPitch": 72,
+     "isRest": false,
+     "isTiedContinuation": false,
+     "ornamentType": null,
+     "staffIndex": 0,
+     "isGrace": false,
+     "durationBeats": 1
+    },
+    {
+     "midiPitch": 12,
+     "isRest": true,
+     "isTiedContinuation": false,
+     "ornamentType": null,
+     "staffIndex": 1,
+     "isGrace": false,
+     "durationBeats": 1
+    }
+   ],
+   "heads": [
+    {
+     "pitch": 72,
+     "id": "auto1144",
+     "index": 0,
+     "x": 562.9187,
+     "xShift": 0,
+     "y": 181.5,
+     "absX": 562.9187,
+     "width": 12.0182,
+     "lineSpacing": 10
+    }
+   ],
+   "overlays": [
+    {
+     "pitch": 69,
+     "cx": 562.9187,
+     "cy": 191.5
+    },
+    {
+     "pitch": 71,
+     "cx": 562.9187,
+     "cy": 186.5
+    },
+    {
+     "pitch": 73,
+     "cx": 562.9187,
+     "cy": 181.5
+    },
+    {
+     "pitch": 74,
+     "cx": 562.9187,
+     "cy": 176.5
+    },
+    {
+     "pitch": 76,
+     "cx": 562.9187,
+     "cy": 171.5
+    }
+   ]
+  },
+  {
+   "step": 10,
+   "measure": 2,
+   "cursor": {
+    "page": 1,
+    "top": 166.5,
+    "left": 587.664,
+    "width": 30,
+    "height": 120
+   },
+   "notes": [
+    {
+     "midiPitch": 72,
+     "isRest": false,
+     "isTiedContinuation": false,
+     "ornamentType": null,
+     "staffIndex": 0,
+     "isGrace": false,
+     "durationBeats": 1
+    },
+    {
+     "midiPitch": 12,
+     "isRest": true,
+     "isTiedContinuation": false,
+     "ornamentType": null,
+     "staffIndex": 1,
+     "isGrace": false,
+     "durationBeats": 1
+    }
+   ],
+   "heads": [
+    {
+     "pitch": 72,
+     "id": "auto1150",
+     "index": 0,
+     "x": 598.1687,
+     "xShift": 0,
+     "y": 181.5,
+     "absX": 598.1687,
+     "width": 12.0182,
+     "lineSpacing": 10
+    }
+   ],
+   "overlays": [
+    {
+     "pitch": 69,
+     "cx": 598.1687,
+     "cy": 191.5
+    },
+    {
+     "pitch": 71,
+     "cx": 598.1687,
+     "cy": 186.5
+    },
+    {
+     "pitch": 73,
+     "cx": 598.1687,
+     "cy": 181.5
+    },
+    {
+     "pitch": 74,
+     "cx": 598.1687,
+     "cy": 176.5
+    },
+    {
+     "pitch": 76,
+     "cx": 598.1687,
+     "cy": 171.5
+    }
+   ]
+  },
+  {
+   "step": 11,
+   "measure": 2,
+   "cursor": {
+    "page": 1,
+    "top": 166.5,
+    "left": 623.056,
+    "width": 30,
+    "height": 120
+   },
+   "notes": [
+    {
+     "midiPitch": 72,
+     "isRest": false,
+     "isTiedContinuation": false,
+     "ornamentType": null,
+     "staffIndex": 0,
+     "isGrace": false,
+     "durationBeats": 1
+    },
+    {
+     "midiPitch": 12,
+     "isRest": true,
+     "isTiedContinuation": false,
+     "ornamentType": null,
+     "staffIndex": 1,
+     "isGrace": false,
+     "durationBeats": 1
+    }
+   ],
+   "heads": [
+    {
+     "pitch": 72,
+     "id": "auto1156",
+     "index": 0,
+     "x": 633.4187,
+     "xShift": 0,
+     "y": 181.5,
+     "absX": 633.4187,
+     "width": 12.0182,
+     "lineSpacing": 10
+    }
+   ],
+   "overlays": [
+    {
+     "pitch": 69,
+     "cx": 633.4187,
+     "cy": 191.5
+    },
+    {
+     "pitch": 71,
+     "cx": 633.4187,
+     "cy": 186.5
+    },
+    {
+     "pitch": 73,
+     "cx": 633.4187,
+     "cy": 181.5
+    },
+    {
+     "pitch": 74,
+     "cx": 633.4187,
+     "cy": 176.5
+    },
+    {
+     "pitch": 76,
+     "cx": 633.4187,
+     "cy": 171.5
+    }
+   ]
+  }
+ ],
+ "end": {
+  "page": 1,
+  "top": 166.5,
+  "left": 652.236,
+  "width": 30,
+  "height": 120
+ },
+ "score": "chords-score.musicxml"
+}
