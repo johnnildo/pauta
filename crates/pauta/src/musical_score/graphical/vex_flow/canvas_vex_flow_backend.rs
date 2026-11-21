@@ -2,24 +2,28 @@
 //! canvas kind of [`VexFlowBackend`], and the canvas OSMD's sky/bottom line calculation draws
 //! measures into.
 //!
-//! There is no browser canvas: [`CanvasRasterContext`] rasterises with tiny-skia (Skia's
-//! analytic anti-aliasing, as Chrome's canvas) and has the semantics of VexFlow's
+//! There is no browser canvas: [`CanvasRasterContext`] has the semantics of VexFlow's
 //! `CanvasContext` around a `CanvasRenderingContext2D`: transparent start, `fillRect` fills only,
 //! `rect` only adds to the path, `clearRect` clears to transparent, canvas `arc`, `save`/`restore`
 //! of the whole state, and JS property writes on the wrapper (`ctx.lineWidth = w`) and
-//! `setLineDash` (VexFlow assigns `lineDash`, which a canvas ignores) have no effect. Text is
-//! drawn with the glyphs pauta-engrave's `TextMeasurer` lays out (Chrome's fonts).
+//! `setLineDash` (VexFlow assigns `lineDash`, which a canvas ignores) have no effect. It covers
+//! the pixels Chrome 158's software canvas covers (the sky/bottom lines read `alpha > 0`): Blink
+//! hands paths, rects and arcs to Skia as described at each method, and fills go through the
+//! port of Skia's scan converter in [`crate::skia`]. Text is drawn with the glyphs pauta-engrave's
+//! `TextMeasurer` lays out (Chrome's fonts), filled as outlines.
 //!
 //! Known differences from Chrome's canvas: `measureText` returns the SVG text box width (the
-//! canvas returns the advance width), shadows are not drawn, and anti-aliased coverage can
-//! differ at edges by a pixel, which moves a sampled sky/bottom line by 0.1 units there.
+//! canvas returns the advance width), shadows are not drawn, hairlines and the outlines of wider
+//! strokes come from tiny-skia's ports of Skia's hairline and stroker code (an older Skia: curved
+//! strokes can differ by a pixel), non-oval arcs are cubics (`SkPathBuilder::arcTo` is not
+//! ported), and blended coverage values may differ by a rounding step.
 
 use std::f64::consts::PI;
 
 use pauta_engrave::raster_context::parse_color;
 use pauta_engrave::render_context::{CssFont, GroupAttributes, RenderContext, TextMetrics};
 use pauta_engrave::text_measurer::TextMeasurer;
-use tiny_skia::{BlendMode, Color, FillRule, LineCap, Paint, Path, PathBuilder, Pixmap, Rect, Stroke, Transform};
+use tiny_skia::{FillRule, LineCap, Paint, Path, PathBuilder, PathSegment, Pixmap, Stroke, Transform};
 
 use crate::common::data_objects::{PointF2D, RectangleF2D};
 use crate::common::enums::{FontStyles, Fonts};
@@ -31,6 +35,11 @@ use crate::musical_score::graphical::sky_bottom_line_calculator::{CanvasImageDat
 use crate::musical_score::graphical::vex_flow::vex_flow_backend::VexFlowBackend;
 use crate::musical_score::graphical::vex_flow::vex_flow_backend::style_for_id;
 use crate::musical_score::graphical::vex_flow::vex_flow_converter;
+use crate::skia;
+use crate::skia::IRect;
+use crate::skia::path::FillType;
+use crate::skia::scan_aaa_path::anti_fill_path;
+use crate::skia::scan_antihair::anti_fill_rect;
 
 /// `clear()`: clear the canvas, then fill it with `PageBackgroundColor` if there is one.
 pub fn clear(backend: &mut VexFlowBackend, rules: &EngravingRules) {
@@ -179,7 +188,41 @@ pub struct CanvasRasterContext {
     state: CanvasState,
     stack: Vec<CanvasState>,
     path: Vec<Seg>,
+    /// Blink's arc paint op: an arc on an empty path that nothing has extended.
+    arc: Option<ArcOp>,
     measurer: &'static TextMeasurer,
+}
+
+/// `CanvasPath::ArcBuilder` (radians as floats); `segs` is the path length it stands for.
+#[derive(Clone, Copy, Debug)]
+struct ArcOp {
+    x: f32,
+    y: f32,
+    radius: f32,
+    sweep: f32,
+    closed: bool,
+    segs: usize,
+}
+
+impl ArcOp {
+    /// `DrawArcImpl` + `SkDevice::drawArc` of a fill: a full turn is an oval
+    /// (`SkPathPriv::CreateDrawArcPath`, `drawOval`); `None` for other arcs, which go through
+    /// `SkPathBuilder::arcTo` (not ported: they fall back to the cubic arc of the path).
+    fn fill_path(&self) -> Option<skia::path::PathBuilder> {
+        let rad_to_deg = |r: f32| {
+            let d = r * 180.0 / std::f32::consts::PI;
+            if d.is_finite() { d } else { 0.0 }
+        };
+        let sweep = rad_to_deg(self.sweep).abs();
+        let full = if self.closed { (sweep - 360.0).abs() <= 1.0 / 4096.0 } else { sweep >= 360.0 };
+        if !full {
+            return None;
+        }
+        let (x, y, r) = (self.x, self.y, self.radius);
+        let mut pb = skia::path::PathBuilder::new();
+        pb.add_oval(skia::Rect { left: x - r, top: y - r, right: x + r, bottom: y + r });
+        Some(pb)
+    }
 }
 
 impl CanvasRasterContext {
@@ -206,6 +249,7 @@ impl CanvasRasterContext {
             },
             stack: Vec::new(),
             path: Vec::new(),
+            arc: None,
             measurer: TextMeasurer::shared(),
         }
     }
@@ -252,11 +296,102 @@ impl CanvasRasterContext {
         pb.finish()
     }
 
-    fn fill_path(&mut self, path: &Path, color: &str) {
-        let Some(paint) = self.paint(color) else { return };
-        let transform = self.state.transform;
+    /// The current path as Blink hands it to Skia.
+    fn sk_path(&self) -> skia::path::PathBuilder {
+        let mut pb = skia::path::PathBuilder::new();
+        let p = |x: f64, y: f64| skia::Point::new(x as f32, y as f32);
+        for &seg in &self.path {
+            match seg {
+                Seg::Move(x, y) => pb.move_to(p(x, y)),
+                Seg::Line(x, y) => pb.line_to(p(x, y)),
+                Seg::Quad(x1, y1, x, y) => pb.quad_to(p(x1, y1), p(x, y)),
+                Seg::Cubic(x1, y1, x2, y2, x, y) => pb.cubic_to(p(x1, y1), p(x2, y2), p(x, y)),
+                Seg::Close => pb.close(),
+            }
+        }
+        pb
+    }
+
+    /// `SkDraw::drawPath` of a filled user-space path: Skia's analytic anti-aliasing.
+    fn fill_sk_path(&mut self, path: &skia::path::PathBuilder, color: &str) {
+        if path.is_empty() {
+            return;
+        }
+        let Some(color) = self.premultiplied(color) else { return };
+        let t = self.state.transform;
+        let device = path.transformed(t.sx, t.sy, t.tx, t.ty, FillType::Winding);
+        // SkCanvas::onDrawPath draws nothing when the bounds are empty both ways
+        let b = device.bounds;
+        if b.right - b.left <= 0.0 && b.bottom - b.top <= 0.0 {
+            return;
+        }
+        let (width, height) = (self.width as i32, self.height as i32);
         if let Some(p) = self.pixmap.as_mut() {
-            p.fill_path(path, &paint, FillRule::Winding, transform, None);
+            let clip = IRect { left: 0, top: 0, right: width, bottom: height };
+            let mut blitter = PixmapBlitter { data: p.data_mut(), width, height, color };
+            anti_fill_path(&device, &clip, &mut blitter);
+        }
+    }
+
+    /// The paint color, premultiplied, with `globalAlpha`.
+    fn premultiplied(&self, color: &str) -> Option<[u8; 4]> {
+        let mut c = parse_color(color)?;
+        c.apply_opacity(self.state.global_alpha as f32);
+        let c = c.premultiply().to_color_u8();
+        Some([c.red(), c.green(), c.blue(), c.alpha()])
+    }
+
+    /// Blink's rect arguments (`ValidateRectForCanvas`, `AdjustRectForCanvas`, floats) mapped to
+    /// device space (`SkMatrix::mapRect` of a scale+translate matrix), sorted.
+    fn device_rect(&self, x: f64, y: f64, width: f64, height: f64) -> Option<(f32, f32, f32, f32)> {
+        if ![x, y, width, height].iter().all(|v| v.is_finite()) || (width == 0.0 && height == 0.0) {
+            return None;
+        }
+        let (mut x, mut y, mut width, mut height) = (x, y, width, height);
+        if width < 0.0 {
+            width = -width;
+            x -= width;
+        }
+        if height < 0.0 {
+            height = -height;
+            y -= height;
+        }
+        let (x, y, width, height) = (x as f32, y as f32, width as f32, height as f32);
+        let t = self.state.transform;
+        let (l, r) = (x * t.sx + t.tx, (x + width) * t.sx + t.tx);
+        let (tp, b) = (y * t.sy + t.ty, (y + height) * t.sy + t.ty);
+        Some((l.min(r), tp.min(b), l.max(r), tp.max(b)))
+    }
+
+    /// The arc as cubics on the path.
+    fn arc_path(&mut self, x: f64, y: f64, radius: f64, start_angle: f64, end_angle: f64, anticlockwise: bool) {
+        let tau = 2.0 * PI;
+        let sweep = if !anticlockwise {
+            if end_angle - start_angle >= tau { tau } else { (end_angle - start_angle).rem_euclid(tau) }
+        } else if start_angle - end_angle >= tau {
+            -tau
+        } else {
+            -(start_angle - end_angle).rem_euclid(tau)
+        };
+        let (sx, sy) = (x + radius * start_angle.cos(), y + radius * start_angle.sin());
+        if self.current_point().is_some() {
+            self.path.push(Seg::Line(sx, sy));
+        } else {
+            self.path.push(Seg::Move(sx, sy));
+        }
+        let n = (sweep.abs() / (PI / 2.0)).ceil().max(1.0);
+        let step = sweep / n;
+        let k = 4.0 / 3.0 * (step / 4.0).tan();
+        let mut a = start_angle;
+        for _ in 0..n as usize {
+            let b = a + step;
+            let (ca, sa, cb, sb) = (a.cos(), a.sin(), b.cos(), b.sin());
+            let p0 = (x + radius * ca, y + radius * sa);
+            let p3 = (x + radius * cb, y + radius * sb);
+            let p1 = (p0.0 - k * radius * sa, p0.1 + k * radius * ca);
+            let p2 = (p3.0 + k * radius * sb, p3.1 - k * radius * cb);
+            self.path.push(Seg::Cubic(p1.0, p1.1, p2.0, p2.1, p3.0, p3.1));
+            a = b;
         }
     }
 
@@ -296,6 +431,73 @@ impl CanvasRasterContext {
             }
         }
     }
+}
+
+/// Skia's raster blitter for a solid color: source-over of the color scaled by the coverage.
+struct PixmapBlitter<'a> {
+    data: &'a mut [u8],
+    width: i32,
+    height: i32,
+    color: [u8; 4],
+}
+
+fn div255(v: u32) -> u32 {
+    (v + 128 + ((v + 128) >> 8)) >> 8
+}
+
+impl skia::scan_aaa_path::Blitter for PixmapBlitter<'_> {
+    fn blit(&mut self, x: i32, y: i32, alpha: u8) {
+        if alpha == 0 || x < 0 || y < 0 || x >= self.width || y >= self.height {
+            return;
+        }
+        let i = ((y * self.width + x) * 4) as usize;
+        let coverage = u32::from(alpha);
+        let src_alpha = div255(u32::from(self.color[3]) * coverage);
+        for c in 0..4 {
+            let s = div255(u32::from(self.color[c]) * coverage);
+            let d = u32::from(self.data[i + c]);
+            self.data[i + c] = (s + div255(d * (255 - src_alpha))) as u8;
+        }
+    }
+}
+
+/// `DrawTreatAAStrokeAsHairline`: a stroke at most one pixel wide in device space.
+fn treat_as_hairline(width: f64, t: &Transform) -> bool {
+    let fast_len = |x: f32, y: f32| {
+        let (mut x, mut y) = (x.abs(), y.abs());
+        if x < y {
+            std::mem::swap(&mut x, &mut y);
+        }
+        x + y / 2.0
+    };
+    let w = width as f32;
+    width == 0.0 || (fast_len(w * t.sx, w * t.ky) <= 1.0 && fast_len(w * t.kx, w * t.sy) <= 1.0)
+}
+
+/// `CanonicalizeAngle` + `AdjustEndAngle` (Blink, in floats): the start in [0, 2pi) and the end.
+fn canonical_arc_angles(start: f32, end: f32, anticlockwise: bool) -> (f32, f32) {
+    use std::f32::consts::TAU;
+    let mut new_start = start % TAU;
+    if new_start < 0.0 {
+        new_start += TAU;
+        if new_start >= TAU {
+            new_start -= TAU;
+        }
+    }
+    let end = end + (new_start - start);
+    let start = new_start;
+    let end = if !anticlockwise && end - start >= TAU {
+        start + TAU
+    } else if anticlockwise && start - end >= TAU {
+        start - TAU
+    } else if !anticlockwise && start > end {
+        start + (TAU - (start - end) % TAU)
+    } else if anticlockwise && start < end {
+        start - (TAU - (end - start) % TAU)
+    } else {
+        end
+    };
+    (start, end)
 }
 
 /// `canvas.width = v`: WebIDL `unsigned long` (truncated, modulo 2^32; NaN is 0).
@@ -381,49 +583,50 @@ impl RenderContext for CanvasRasterContext {
         self.path.push(Seg::Close);
         self.path.push(Seg::Move(x, y));
     }
+    /// `drawRect` with the device rect: `SkScan::AntiFillRect`.
     fn fill_rect(&mut self, x: f64, y: f64, width: f64, height: f64) {
-        let Some(rect) = Rect::from_ltrb(
-            x.min(x + width) as f32,
-            y.min(y + height) as f32,
-            x.max(x + width) as f32,
-            y.max(y + height) as f32,
-        ) else {
-            return;
-        };
-        let path = PathBuilder::from_rect(rect);
-        let fill = self.state.fill.clone();
-        self.fill_path(&path, &fill);
-    }
-    fn clear_rect(&mut self, x: f64, y: f64, width: f64, height: f64) {
-        let Some(rect) = Rect::from_ltrb(
-            x.min(x + width) as f32,
-            y.min(y + height) as f32,
-            x.max(x + width) as f32,
-            y.max(y + height) as f32,
-        ) else {
-            return;
-        };
-        let mut paint = Paint::default();
-        paint.set_color(Color::TRANSPARENT);
-        paint.blend_mode = BlendMode::Clear;
-        let transform = self.state.transform;
+        let Some((left, top, right, bottom)) = self.device_rect(x, y, width, height) else { return };
+        let Some(color) = self.premultiplied(&self.state.fill.clone()) else { return };
+        let (width, height) = (self.width as i32, self.height as i32);
         if let Some(p) = self.pixmap.as_mut() {
-            p.fill_rect(rect, &paint, transform, None);
+            let clip = IRect { left: 0, top: 0, right: width, bottom: height };
+            let mut blitter = PixmapBlitter { data: p.data_mut(), width, height, color };
+            anti_fill_rect(&skia::Rect { left, top, right, bottom }, &clip, &mut blitter);
+        }
+    }
+
+    /// `drawRect` with the `kClear` blend mode and no anti-aliasing: `SkScan::FillRect` clears the
+    /// pixels of the rounded device rect.
+    fn clear_rect(&mut self, x: f64, y: f64, width: f64, height: f64) {
+        let Some((l, t, r, b)) = self.device_rect(x, y, width, height) else { return };
+        let round = |v: f32| (f64::from(v) + 0.5).floor() as i32;
+        let (l, t) = (round(l).max(0), round(t).max(0));
+        let (r, b) = (round(r).min(self.width as i32), round(b).min(self.height as i32));
+        let width = self.width;
+        if let Some(p) = self.pixmap.as_mut() {
+            let data = p.data_mut();
+            for y in t..b {
+                for x in l..r {
+                    let i = (y as usize * width + x as usize) * 4;
+                    data[i..i + 4].fill(0);
+                }
+            }
         }
     }
 
     fn begin_path(&mut self) {
         self.path.clear();
+        self.arc = None;
     }
     fn move_to(&mut self, x: f64, y: f64) {
         self.path.push(Seg::Move(x, y));
     }
     fn line_to(&mut self, x: f64, y: f64) {
+        // Blink: a line on an empty path starts a subpath at the point and still adds the line
         if self.current_point().is_none() {
             self.path.push(Seg::Move(x, y));
-        } else {
-            self.path.push(Seg::Line(x, y));
         }
+        self.path.push(Seg::Line(x, y));
     }
     fn bezier_curve_to(&mut self, x1: f64, y1: f64, x2: f64, y2: f64, x: f64, y: f64) {
         if self.current_point().is_none() {
@@ -438,51 +641,71 @@ impl RenderContext for CanvasRasterContext {
         self.path.push(Seg::Quad(x1, y1, x, y));
     }
     fn arc(&mut self, x: f64, y: f64, radius: f64, start_angle: f64, end_angle: f64, anticlockwise: bool) {
-        let tau = 2.0 * PI;
-        let sweep = if !anticlockwise {
-            if end_angle - start_angle >= tau { tau } else { (end_angle - start_angle).rem_euclid(tau) }
-        } else if start_angle - end_angle >= tau {
-            -tau
-        } else {
-            -(start_angle - end_angle).rem_euclid(tau)
-        };
-        let (sx, sy) = (x + radius * start_angle.cos(), y + radius * start_angle.sin());
-        if self.current_point().is_some() {
-            self.path.push(Seg::Line(sx, sy));
-        } else {
-            self.path.push(Seg::Move(sx, sy));
-        }
-        let n = (sweep.abs() / (PI / 2.0)).ceil().max(1.0);
-        let step = sweep / n;
-        let k = 4.0 / 3.0 * (step / 4.0).tan();
-        let mut a = start_angle;
-        for _ in 0..n as usize {
-            let b = a + step;
-            let (ca, sa, cb, sb) = (a.cos(), a.sin(), b.cos(), b.sin());
-            let p0 = (x + radius * ca, y + radius * sa);
-            let p3 = (x + radius * cb, y + radius * sb);
-            let p1 = (p0.0 - k * radius * sa, p0.1 + k * radius * ca);
-            let p2 = (p3.0 + k * radius * sb, p3.1 - k * radius * cb);
-            self.path.push(Seg::Cubic(p1.0, p1.1, p2.0, p2.1, p3.0, p3.1));
-            a = b;
+        let was_empty = self.path.is_empty();
+        self.arc_path(x, y, radius, start_angle, end_angle, anticlockwise);
+        let (xf, yf, rf, s, e) = (x as f32, y as f32, radius as f32, start_angle as f32, end_angle as f32);
+        if was_empty && rf >= 1.0 && s != e && [xf, yf, rf, s, e].iter().all(|v| v.is_finite()) {
+            let (s, e) = canonical_arc_angles(s, e, anticlockwise);
+            let segs = self.path.len();
+            self.arc = Some(ArcOp { x: xf, y: yf, radius: rf, sweep: e - s, closed: false, segs });
         }
     }
     fn close_path(&mut self) {
         self.path.push(Seg::Close);
+        let len = self.path.len();
+        if let Some(arc) = self.arc.as_mut().filter(|a| a.segs + 1 == len) {
+            arc.closed = true;
+            arc.segs += 1;
+        }
     }
     fn fill(&mut self) {
-        let Some(path) = self.build_path() else { return };
         let fill = self.state.fill.clone();
-        self.fill_path(&path, &fill);
+        if let Some(path) = self.arc.filter(|a| a.segs == self.path.len()).and_then(|a| a.fill_path()) {
+            self.fill_sk_path(&path, &fill);
+            return;
+        }
+        let path = self.sk_path();
+        self.fill_sk_path(&path, &fill);
     }
+    /// A hairline (at most one device pixel wide) with tiny-skia's port of Skia's hairlines;
+    /// a wider stroke as tiny-skia's port of `SkStroke` filled by Skia's scan converter.
     fn stroke(&mut self) {
         let Some(path) = self.build_path() else { return };
-        let Some(paint) = self.paint(&self.state.stroke.clone()) else { return };
-        let stroke = Stroke { width: self.state.line_width as f32, line_cap: self.state.line_cap, ..Stroke::default() };
-        let transform = self.state.transform;
-        if let Some(p) = self.pixmap.as_mut() {
-            p.stroke_path(&path, &paint, &stroke, transform, None);
+        // Blink prunes a stroke whose points all coincide
+        let b = path.bounds();
+        if b.width() == 0.0 && b.height() == 0.0 {
+            return;
         }
+        let stroke_color = self.state.stroke.clone();
+        // the canvas's default miter limit is 10
+        let stroke = Stroke {
+            width: self.state.line_width as f32,
+            line_cap: self.state.line_cap,
+            miter_limit: 10.0,
+            ..Stroke::default()
+        };
+        let transform = self.state.transform;
+        if treat_as_hairline(self.state.line_width, &transform) {
+            let Some(paint) = self.paint(&stroke_color) else { return };
+            if let Some(p) = self.pixmap.as_mut() {
+                p.stroke_path(&path, &paint, &stroke, transform, None);
+            }
+            return;
+        }
+        let res_scale = tiny_skia::PathStroker::compute_resolution_scale(&transform);
+        let Some(outline) = path.stroke(&stroke, res_scale) else { return };
+        let mut pb = skia::path::PathBuilder::new();
+        for seg in outline.segments() {
+            let p = |pt: tiny_skia::Point| skia::Point::new(pt.x, pt.y);
+            match seg {
+                PathSegment::MoveTo(a) => pb.move_to(p(a)),
+                PathSegment::LineTo(a) => pb.line_to(p(a)),
+                PathSegment::QuadTo(a, b) => pb.quad_to(p(a), p(b)),
+                PathSegment::CubicTo(a, b, c) => pb.cubic_to(p(a), p(b), p(c)),
+                PathSegment::Close => pb.close(),
+            }
+        }
+        self.fill_sk_path(&pb, &stroke_color);
     }
     fn stroke_with_attributes(&mut self, _class: &str, _id: Option<&str>) {
         self.stroke();
@@ -715,6 +938,230 @@ mod tests {
         assert_eq!(c.state.font.size, "12pt");
         c.fill_text("Hi", 5.0, 20.0);
         assert!(c.image_data().data.chunks(4).any(|p| p[3] > 0), "text is drawn");
+    }
+
+    /// Alpha of small drawings in headless Chrome 158 (`--disable-gpu`), for the pixels
+    /// Chrome's canvas covers.
+    #[rustfmt::skip]
+    const CHROME: &[(&str, usize, usize, &[u8])] = &[
+        ("triangle", 12, 12, &[
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 33, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 128, 255, 230, 188, 147, 106, 64, 23, 0, 0, 0,
+            0, 49, 255, 255, 255, 255, 255, 255, 255, 238, 65, 0,
+            0, 1, 228, 255, 255, 255, 255, 255, 255, 160, 0, 0,
+            0, 0, 160, 255, 255, 255, 255, 255, 205, 10, 0, 0,
+            0, 0, 88, 255, 255, 255, 255, 233, 30, 0, 0, 0,
+            0, 0, 15, 254, 255, 255, 253, 62, 0, 0, 0, 0,
+            0, 0, 0, 200, 255, 255, 120, 0, 0, 0, 0, 0,
+            0, 0, 0, 120, 255, 165, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 48, 215, 10, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 1, 39, 0, 0, 0, 0, 0, 0, 0,
+        ]),
+        ("star", 16, 16, &[
+            0, 0, 0, 0, 0, 0, 0, 8, 4, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 67, 39, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 134, 78, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 201, 117, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 11, 254, 157, 0, 0, 0, 0, 0, 0, 0,
+            0, 104, 186, 181, 177, 172, 197, 255, 250, 154, 149, 144, 140, 135, 76, 0,
+            0, 3, 181, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 176, 8, 0,
+            0, 0, 6, 187, 255, 255, 255, 255, 255, 255, 255, 254, 127, 0, 0, 0,
+            0, 0, 0, 8, 199, 255, 255, 255, 255, 255, 247, 79, 0, 0, 0, 0,
+            0, 0, 0, 0, 12, 200, 255, 255, 255, 230, 50, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 158, 255, 255, 255, 128, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 226, 255, 255, 255, 174, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 37, 254, 127, 25, 222, 214, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 98, 79, 0, 0, 29, 223, 3, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 8, 0, 0, 0, 0, 36, 21, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ]),
+        ("wide", 44, 10, &[
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 14, 20, 26, 32, 38, 44, 50, 56, 62, 68, 74, 80, 87, 93, 99, 105, 111, 117, 123, 128, 135, 141, 147, 153, 159, 165, 171, 177, 182, 85, 0,
+            15, 171, 204, 210, 216, 222, 228, 234, 240, 246, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 196, 48, 0, 0,
+            0, 18, 192, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 229, 91, 0, 0, 0, 0,
+            0, 0, 0, 131, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 156, 34, 101, 223, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 134, 10, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 73, 242, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 252, 160, 33, 0, 0, 0, 3, 99, 221, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 178, 34, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 33, 210, 255, 255, 255, 255, 255, 255, 255, 253, 165, 36, 0, 0, 0, 0, 0, 0, 0, 3, 96, 219, 255, 255, 255, 255, 255, 255, 218, 67, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 7, 165, 255, 255, 255, 255, 254, 169, 39, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 94, 217, 255, 255, 241, 116, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 106, 255, 255, 172, 44, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 91, 152, 23, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 55, 48, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ]),
+        ("cubic", 16, 12, &[
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 29, 166, 182, 115, 24, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 49, 243, 255, 255, 255, 232, 53, 0, 0, 0, 0, 0,
+            0, 0, 0, 2, 213, 255, 255, 255, 255, 255, 248, 52, 0, 0, 0, 0,
+            0, 0, 0, 92, 255, 255, 255, 255, 255, 255, 255, 218, 6, 0, 0, 0,
+            0, 0, 0, 212, 255, 255, 255, 255, 255, 255, 255, 255, 138, 0, 0, 0,
+            0, 0, 41, 255, 255, 255, 255, 255, 255, 255, 255, 255, 248, 18, 0, 0,
+            0, 0, 111, 255, 255, 246, 206, 166, 137, 177, 220, 254, 255, 128, 0, 0,
+            0, 0, 158, 219, 97, 4, 0, 0, 0, 0, 0, 17, 100, 174, 17, 0,
+            0, 0, 58, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ]),
+        ("clipped", 10, 10, &[
+            255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+            255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+            255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+            255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+            255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+            255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+            255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+            224, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+            31, 216, 255, 255, 255, 255, 255, 255, 255, 255,
+            0, 23, 216, 255, 255, 255, 255, 255, 255, 255,
+        ]),
+        ("dot", 12, 12, &[
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 80, 170, 123, 17, 0, 0, 0, 0,
+            0, 0, 0, 13, 250, 255, 255, 120, 0, 0, 0, 0,
+            0, 0, 0, 96, 255, 255, 255, 200, 0, 0, 0, 0,
+            0, 0, 0, 1, 206, 255, 243, 60, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 43, 7, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ]),
+        ("stem", 12, 12, &[
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 91, 203, 10, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 114, 255, 12, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 114, 255, 12, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 114, 255, 12, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 114, 255, 12, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 114, 255, 12, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 114, 255, 12, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 114, 255, 12, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 114, 255, 12, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 68, 153, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ]),
+        ("beam", 40, 12, &[
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 14, 40, 66, 92, 118, 144, 170, 59, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 36, 62, 88, 114, 140, 166, 192, 218, 244, 255, 255, 255, 255, 255, 255, 255, 80, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 33, 59, 85, 111, 137, 163, 189, 215, 241, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 80, 0,
+            0, 4, 28, 54, 80, 106, 132, 158, 184, 210, 236, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 80, 0,
+            0, 153, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 76, 0,
+            0, 157, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 241, 215, 189, 163, 137, 111, 85, 20, 0,
+            0, 160, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 244, 218, 192, 166, 140, 114, 88, 62, 36, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 160, 255, 255, 255, 255, 255, 255, 255, 255, 255, 248, 223, 197, 171, 145, 119, 93, 67, 41, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 155, 226, 200, 174, 148, 122, 96, 70, 44, 18, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ]),
+        ("rect", 12, 12, &[
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 71, 102, 102, 102, 102, 102, 102, 81, 0, 0, 0,
+            0, 179, 255, 255, 255, 255, 255, 255, 205, 0, 0, 0,
+            0, 179, 255, 0, 0, 0, 255, 255, 205, 0, 0, 0,
+            0, 179, 255, 255, 255, 255, 255, 255, 205, 0, 0, 0,
+            0, 179, 255, 255, 255, 255, 255, 255, 205, 0, 0, 0,
+            0, 143, 205, 205, 205, 205, 205, 205, 164, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ]),
+    ];
+
+    fn draw(name: &str, c: &mut CanvasRasterContext) {
+        match name {
+            "triangle" => {
+                c.begin_path();
+                c.move_to(1.3, 1.7);
+                c.line_to(10.6, 3.2);
+                c.line_to(4.1, 11.4);
+                c.close_path();
+                c.fill();
+            }
+            "star" => {
+                c.begin_path();
+                c.move_to(8.0, 0.5);
+                c.line_to(10.2, 14.7);
+                c.line_to(1.1, 5.3);
+                c.line_to(14.9, 5.6);
+                c.line_to(4.4, 14.2);
+                c.close_path();
+                c.fill();
+            }
+            "wide" => {
+                c.begin_path();
+                c.move_to(0.6, 2.2);
+                c.line_to(43.1, 1.3);
+                c.line_to(30.3, 8.8);
+                c.line_to(20.7, 4.1);
+                c.line_to(9.9, 9.4);
+                c.close_path();
+                c.fill();
+            }
+            "cubic" => {
+                c.begin_path();
+                c.move_to(2.2, 10.4);
+                c.bezier_curve_to(4.1, -1.3, 10.7, 0.2, 14.3, 10.1);
+                c.quadratic_curve_to(8.1, 6.6, 2.2, 10.4);
+                c.fill();
+            }
+            "clipped" => {
+                c.begin_path();
+                c.move_to(-3.3, 4.2);
+                c.bezier_curve_to(2.0, -6.0, 14.0, -2.0, 13.6, 7.7);
+                c.line_to(5.5, 12.9);
+                c.close_path();
+                c.fill();
+            }
+            "dot" => {
+                c.begin_path();
+                c.arc(5.7, 6.2, 2.0, 0.0, PI * 2.0, false);
+                c.fill();
+            }
+            "stem" => {
+                c.set_line_width(1.5);
+                c.begin_path();
+                c.move_to(5.3, 1.2);
+                c.line_to(5.3, 10.6);
+                c.stroke();
+            }
+            "beam" => {
+                c.begin_path();
+                c.move_to(1.4, 6.1);
+                c.line_to(38.3, 2.3);
+                c.line_to(38.3, 7.3);
+                c.line_to(1.4, 11.1);
+                c.close_path();
+                c.fill();
+            }
+            "rect" => {
+                c.fill_rect(1.3, 2.6, 7.5, 5.2);
+                c.clear_rect(3.4, 3.6, 2.2, 1.3);
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    /// Chrome's canvas and this one cover the same pixels; coverage agrees within a rounding step
+    /// of the blend.
+    #[test]
+    fn covers_the_pixels_chrome_covers() {
+        let mut failures = Vec::new();
+        for &(name, w, h, want) in CHROME {
+            let mut c = CanvasRasterContext::new(w as f64, h as f64);
+            draw(name, &mut c);
+            let got: Vec<u8> = c.image_data().data.chunks(4).map(|p| p[3]).collect();
+            for (i, (&a, &b)) in want.iter().zip(&got).enumerate() {
+                if (a > 0) != (b > 0) || a.abs_diff(b) > 1 {
+                    failures.push(format!("{name} ({}, {}): chrome {a} got {b}", i % w, i / w));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
     }
 
     #[test]
