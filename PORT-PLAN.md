@@ -288,6 +288,15 @@ Chrome and writes `tests/golden/vexflow/<case>.json` (committed). Text calibrati
   side of `OpenSheetMusicDisplay.render`/`updateGraphic`/`setOptions` and `Cursor`. 239 tests;
   load + render runs through on the fixtures and all 259 samples (stand-in widths/skylines).
   `dump.mjs --layout` for intermediate layout goldens.
+- 21-Nov-2026: the skyline canvas covers the pixels Chrome 158's canvas covers: `crates/pauta/src/skia`
+  ports Skia's analytic anti-aliasing (edges, edge builder and clipper, AntiFillRect); text is drawn
+  as skrifa's light-autohinted glyph masks (skrifa =0.48.0, Chrome's version); the WebGL skyline
+  batch backend runs its shader on the CPU. Staff-line sky/bottom arrays equal OSMD's in 251 of
+  259 samples. The rest: x layout (Mozart_Clarinet_Quintet_Excerpt,
+  test_end_measure_clefs_staffentry_bbox), expression label widths (Beethoven_AnDieFerneGeliebte
+  and its two variants, MuzioClementi_SonatinaOpus36No3_Part2), a glyph x position in a string
+  number (Brahms_violin_concerto, probably the advance width), a curved 1.5 px stroke whose outline comes from tiny-skia's older
+  SkStroke port (test_tab_x-alignment_triplet_plus_bend).
 
 - 18-Nov-2026: pauta-engrave foundation: tables, music, element, glyph, bounding boxes, the `Vf`
   arena with stubs for the whole scope, the stave side (stave, barline, clef, key and time
