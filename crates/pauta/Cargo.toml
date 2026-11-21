@@ -26,3 +26,7 @@ raster = ["pauta-engrave/raster"]
 [[example]]
 name = "render_page"
 required-features = ["raster"]
+
+[[example]]
+name = "score_demo"
+required-features = ["raster"]

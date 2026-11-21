@@ -263,7 +263,7 @@ Chrome and writes `tests/golden/vexflow/<case>.json` (committed). Text calibrati
 | M2 | VexFlow core: render context, glyphs, stave, clef, key/time signature, stave note, accidental, formatter | Single-measure geometry matches. **Done 19-Nov-2026** (406 call-stream goldens) |
 | M3 | OSMD layout: `EngravingRules`, `MusicSheetCalculator` (+VexFlow), `MusicSystemBuilder`, `SkyBottomLineCalculator`, `BoundingBox`, drawer | System breaks and notehead positions match on the fixtures. **Done 21-Nov-2026**: boxes and page call streams match on the 4 fixtures |
 | M4 | Breadth: beams, ties, slurs, tuplets, ornaments, grace notes, expressions | Matches across a growing slice of `test/data`. **Done 21-Nov-2026**: all 259 samples match (boxes and call streams) |
-| M5 | Cursor + interaction API (note ids, bounding boxes, colours) | piano-practice's `ScoreAdapter` can be implemented on it |
+| M5 | Cursor + interaction API (note ids, bounding boxes, colours) | piano-practice's `ScoreAdapter` can be implemented on it. **Done 21-Nov-2026** (`crates/pauta/src/score.rs`) |
 | M6 | Slint `RenderContext` + app shell | A fixture renders in a window |
 | T | Test hardening: cargo-llvm-cov coverage, unit tests per module by risk with expected values recorded from OSMD in Chrome, proptest invariants, cargo-mutants per module (never the whole workspace), one named test per kept JS quirk | Coverage gaps closed on the risky modules; surviving mutants reviewed |
 | M7 | Cleanup: split the giant files, drop JS quirks no score depends on, remove paths piano-practice never reaches (tab), idiomatic API names | Goldens still match on fixtures and samples |
@@ -305,6 +305,14 @@ Chrome and writes `tests/golden/vexflow/<case>.json` (committed). Text calibrati
   back to Noto Sans CJK; SVG text is measured at the page's screen scale (a fractional page height
   scales by slightly under 1, which lowers the effective font size by 0.01 px). Samples: boxes
   259/259, calls 258/259; the rest is Dichterliebe01 (a tie y, not text).
+
+- 21-Nov-2026: M5 done (branch `m5-cursor-api`). `score.rs`: everything piano-practice's
+  `ScoreAdapter` does has a `Score` equivalent; scrolling the cursor into view is the app's job
+  (`cursor_rect`). NoteInfo, cursor rectangles, measure starts, note heads and overlay positions
+  equal the TS adapter's in Chrome on the 4 fixtures; colouring then clearing leaves all 259
+  samples' boxes and call streams equal to OSMD's. A colour change redraws in 0.3 ms
+  (test-score; full render 6.8 ms) and 29 ms (CharlesGounod_Meditation; full render 520 ms),
+  release build.
 
 - 18-Nov-2026: pauta-engrave foundation: tables, music, element, glyph, bounding boxes, the `Vf`
   arena with stubs for the whole scope, the stave side (stave, barline, clef, key and time
@@ -354,6 +362,28 @@ Chrome and writes `tests/golden/vexflow/<case>.json` (committed). Text calibrati
   fixture call goldens in `tests/golden/calls/`, `tests/layout_parity.rs`, page pairs via
   `tools/golden/compare-pages.sh`. Parity: 4/4 fixtures and 259/259 samples match on boxes and
   page call streams.
+
+## Interaction API (M5)
+
+`crates/pauta/src/score.rs` is not a port file: `Score` wraps `OpenSheetMusicDisplay` with what
+piano-practice's `ScoreAdapter` needs (notes under the cursor as the TS `NoteInfo`, cursor
+control and rectangle, measure starts and navigation, colouring, note boxes and the
+stave-note-group/notehead-index to note map, wrong-note overlays). Goldens:
+`node tools/golden/dump.mjs --adapter --out tests/golden/adapter tests/fixtures/*.musicxml` runs
+the TS adapter's logic in Chrome; `tests/score_api.rs` compares against them.
+
+- OSMD's drawer is not idempotent (`drawLyricLines` shifts the lyric lines in place, and some
+  labels are drawn before their final position is known), so `Score` never draws a page twice:
+  it keeps the stream `render()` recorded and draws only the `"stavenote"` groups of recoloured
+  notes again (`StaveNote::draw` alone). `samples_unchanged_after_colouring_and_clearing` checks
+  on every sample that drawing every stave note again this way gives OSMD's stream.
+- Colours are VexFlow styles: `GraphicalNote::set_color` (OSMD's `setColor`, whole stave note)
+  and per-head `setKeyStyle`, which also colours that key's modifiers (accidental, dots,
+  articulations), as VexFlow draws them in the head's style. Stems of beamed notes are drawn by
+  the beam with the note's stem style, so they take the colour too (the TS adapter, colouring the
+  SVG group, leaves them black).
+- The TS adapter appends overlays to the first page's SVG; `Score` puts them on the page of the
+  note they are placed by.
 
 ## Known engrave mismatches
 

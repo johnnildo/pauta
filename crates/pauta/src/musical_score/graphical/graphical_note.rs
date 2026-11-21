@@ -15,6 +15,8 @@ use crate::musical_score::ix::NoteIx;
 use crate::musical_score::voice_data::expressions::{OctaveEnum, OctaveShift};
 use crate::musical_score::voice_data::instructions::clef_instruction::ClefInstruction;
 use crate::musical_score::voice_data::instructions::key_instruction::KeyInstruction;
+use pauta_engrave::element::ElementStyle;
+use pauta_engrave::stavenote::StaveNote;
 use pauta_engrave::vf::NoteId;
 
 #[derive(Clone, Debug)]
@@ -197,9 +199,29 @@ impl GraphicalNote {
         &self.clef
     }
 
-    /// `setColor`: recolours the note's elements in the rendered SVG DOM. There is no DOM
-    /// here; the app colours by note id instead (PORT-PLAN "Interaction is first-class").
-    pub fn set_color(_g: &mut GraphicalMusicSheet, _this: GraphicalNoteIx, _color: &str) {}
+    /// `setColor(color)` with the default `ColoringOptions`: every notehead of the note's
+    /// StaveNote, its modifiers (drawn in their head's style), stem and flag; not beams, ledger
+    /// lines, slurs, ties or lyrics. DIVERGENCE: OSMD sets `fill`/`stroke` on the rendered SVG
+    /// elements; here the colour becomes the StaveNote's VexFlow styles, so the next draw shows it
+    /// without a new layout. Notes without a StaveNote (tab, ghost) are left alone, and the
+    /// multi-rest measure options do nothing.
+    pub fn set_color(g: &mut GraphicalMusicSheet, this: GraphicalNoteIx, color: &str) {
+        let Some((id, _)) = g[this].vf.vfnote else { return };
+        let note = &mut g.vf[id];
+        let style = ElementStyle {
+            fill_style: Some(color.to_string()),
+            stroke_style: Some(color.to_string()),
+            ..ElementStyle::default()
+        };
+        let Some(stave_note) = note.stave_note_mut() else { return };
+        for head in &mut stave_note.note_heads {
+            head.element.style = Some(style.clone());
+        }
+        StaveNote::set_stem_style(note, Some(style.clone()));
+        if note.flag.is_some() {
+            StaveNote::set_flag_style(note, Some(style));
+        }
+    }
 
     /// `setVisible`: toggles the SVG `visibility` attribute of the rendered elements (no DOM).
     pub fn set_visible(_g: &mut GraphicalMusicSheet, _this: GraphicalNoteIx, _visible: bool) {}
