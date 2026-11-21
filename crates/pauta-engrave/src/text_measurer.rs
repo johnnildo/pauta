@@ -85,7 +85,7 @@ const STANDARD_FAMILY: &str = "serif";
 /// What fontconfig offers for characters the CSS families lack, in its order on the reference
 /// machine (`FcFontSort` for the character, without family or style). Blink takes the regular
 /// face and synthesizes bold and italic.
-const SYSTEM_FALLBACK: &[&str] = &["noto sans", "dejavu sans", "freeserif"];
+const SYSTEM_FALLBACK: &[&str] = &["noto sans", "dejavu sans", "noto sans cjk kr", "freeserif"];
 
 /// Blink's `kBoldThreshold`.
 const BOLD_THRESHOLD: u16 = 600;
@@ -149,35 +149,11 @@ impl TextMeasurer {
         }
     }
 
-    /// Canvas `measureText(text).width` (not in VexFlow: OSMD's `VexFlowTextMeasurer` measures
-    /// label widths on a 2D canvas): the advance sum of the shaped text, unrounded. Unlike SVG
-    /// text, canvas text keeps its white space (each white-space character becomes a space).
+    /// Canvas `measureText(text).width` (OSMD's `VexFlowTextMeasurer` and VexFlow's
+    /// `CanvasContext` measure on a 2D canvas): the advance sum of the text shaped as
+    /// [`TextMeasurer::canvas_layout`] does, unrounded.
     pub fn advance_width(&self, text: &str, font: &CssFont) -> f64 {
-        let text: String = text.chars().map(|c| if matches!(c, '\t' | '\n' | '\r' | '\u{c}') { ' ' } else { c }).collect();
-        let size = effective_size(font.size_px());
-        if text.is_empty() || size.is_nan() || size <= 0.0 {
-            return 0.0;
-        }
-        let style = Style { weight: parse_weight(&font.weight), italic: is_italic(&font.style) };
-        let mut families = Vec::new();
-        let mut fonts = Vec::new();
-        for family in parse_family_list(&font.family) {
-            if let Some((name, f)) = self.select_family(&family, style) {
-                families.push(name);
-                fonts.push(f);
-            }
-        }
-        if fonts.is_empty() {
-            let Some((name, f)) = self.select_family(STANDARD_FAMILY, style) else { return 0.0 };
-            families.push(name);
-            fonts.push(f);
-        }
-        let scale = Scale::new(size);
-        let mut layout = Layout::default();
-        for (run_font, run_text) in self.segment(&text, &families, &fonts, style) {
-            layout.shape(run_font, run_text, &scale);
-        }
-        layout.pen as f64 / 65536.0
+        self.place(&canvas_white_space(text), font, true).1 as f64 / 65536.0
     }
 
     /// Splits `text` into runs by the font that renders each character.
@@ -355,10 +331,23 @@ impl TextMeasurer {
     /// The glyphs of `text` as [`TextMeasurer::measure`] lays them out (same white-space
     /// collapsing, font selection, fallback and advances).
     pub fn layout(&self, text: &str, font: &CssFont) -> Vec<PlacedGlyph> {
-        let text = collapse_white_space(text);
+        self.place(&collapse_white_space(text), font, false).0
+    }
+
+    /// The glyphs of canvas `fillText(text)`. Canvas text keeps its white space (each
+    /// white-space character becomes a space) and goes through Blink's `CachingWordShaper`:
+    /// with the default `fontKerning` and `textRendering` each word and each space is shaped on
+    /// its own, so kerning pairs with a space (Times New Roman's ` A`, ` T`, ...) do not apply.
+    pub fn canvas_layout(&self, text: &str, font: &CssFont) -> Vec<PlacedGlyph> {
+        self.place(&canvas_white_space(text), font, true).0
+    }
+
+    /// Shapes `text` (white space already handled) as one run or word by word; returns the
+    /// glyphs and the pen position after them (16.16 px).
+    fn place(&self, text: &str, font: &CssFont, by_word: bool) -> (Vec<PlacedGlyph>, i64) {
         let size = effective_size(font.size_px());
         if text.is_empty() || size.is_nan() || size <= 0.0 {
-            return Vec::new();
+            return (Vec::new(), 0);
         }
         let style = Style { weight: parse_weight(&font.weight), italic: is_italic(&font.style) };
         let mut families = Vec::new();
@@ -370,7 +359,7 @@ impl TextMeasurer {
             }
         }
         if fonts.is_empty() {
-            let Some((name, f)) = self.select_family(STANDARD_FAMILY, style) else { return Vec::new() };
+            let Some((name, f)) = self.select_family(STANDARD_FAMILY, style) else { return (Vec::new(), 0) };
             families.push(name);
             fonts.push(f);
         }
@@ -378,35 +367,75 @@ impl TextMeasurer {
 
         let mut glyphs = Vec::new();
         let mut pen = 0i64;
-        for (run_font, run_text) in self.segment(&text, &families, &fonts, style) {
-            let face = &run_font.face.face;
-            let upem = face.units_per_em() as i64;
-            let ft_scale = scale.ft_scale(upem);
-            let mut buffer = rustybuzz::UnicodeBuffer::new();
-            buffer.push_str(run_text);
-            let shaped = rustybuzz::shape(face, &[], buffer);
-            for (info, pos) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {
-                let gid = ttf_parser::GlyphId(info.glyph_id as u16);
-                let hmtx = face.glyph_hor_advance(gid).unwrap_or(0) as i64;
-                let advance = ft_mul_div(hmtx, ft_scale, 64) + scale.hb_units(pos.x_advance as i64 - hmtx, upem);
-                let ttf: &'static ttf_parser::Face<'static> = &run_font.face.face;
-                glyphs.push(PlacedGlyph {
-                    face: ttf,
-                    font_data: run_font.face.data,
-                    face_index: run_font.face.index,
-                    size,
-                    glyph_id: gid,
-                    x: (pen + scale.hb_units(pos.x_offset as i64, upem)) as f64 / 65536.0,
-                    y: -(scale.hb_units(pos.y_offset as i64, upem) as f64 / 65536.0),
-                    scale: f64::from(size) / upem as f64,
-                    synthetic_italic: run_font.synthetic_italic,
-                    synthetic_bold: run_font.synthetic_bold,
-                });
-                pen += advance;
+        let words = if by_word { blink_words(text) } else { vec![text] };
+        for word in words {
+            for (run_font, run_text) in self.segment(word, &families, &fonts, style) {
+                let face = &run_font.face.face;
+                let upem = face.units_per_em() as i64;
+                let ft_scale = scale.ft_scale(upem);
+                let mut buffer = rustybuzz::UnicodeBuffer::new();
+                buffer.push_str(run_text);
+                let shaped = rustybuzz::shape(face, &[], buffer);
+                for (info, pos) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {
+                    let gid = ttf_parser::GlyphId(info.glyph_id as u16);
+                    let hmtx = face.glyph_hor_advance(gid).unwrap_or(0) as i64;
+                    let advance = ft_mul_div(hmtx, ft_scale, 64) + scale.hb_units(pos.x_advance as i64 - hmtx, upem);
+                    let ttf: &'static ttf_parser::Face<'static> = &run_font.face.face;
+                    glyphs.push(PlacedGlyph {
+                        face: ttf,
+                        font_data: run_font.face.data,
+                        face_index: run_font.face.index,
+                        size,
+                        glyph_id: gid,
+                        x: (pen + scale.hb_units(pos.x_offset as i64, upem)) as f64 / 65536.0,
+                        y: -(scale.hb_units(pos.y_offset as i64, upem) as f64 / 65536.0),
+                        scale: f64::from(size) / upem as f64,
+                        synthetic_italic: run_font.synthetic_italic,
+                        synthetic_bold: run_font.synthetic_bold,
+                    });
+                    pen += advance;
+                }
             }
         }
-        glyphs
+        (glyphs, pen)
     }
+}
+
+/// Canvas text (`CanvasRenderingContext2D`'s space normalization): each white-space character
+/// becomes a space, nothing collapses.
+fn canvas_white_space(text: &str) -> String {
+    text.chars().map(|c| if matches!(c, '\t' | '\n' | '\r' | '\u{c}') { ' ' } else { c }).collect()
+}
+
+/// Blink's `CachingWordShapeIterator::NextWordEndIndex`: a space or tab is a word of its own,
+/// as is each CJK ideograph; other characters run until one of those.
+fn blink_words(text: &str) -> Vec<&str> {
+    let is_delimiter = |c: char| c == ' ' || c == '\t';
+    let mut words = Vec::new();
+    let mut rest = text;
+    while let Some(first) = rest.chars().next() {
+        let end = if is_delimiter(first) || is_cjk_ideograph_or_symbol(first) {
+            first.len_utf8()
+        } else {
+            rest.char_indices()
+                .skip(1)
+                .find(|&(_, c)| is_delimiter(c) || is_cjk_ideograph_or_symbol(c))
+                .map_or(rest.len(), |(i, _)| i)
+        };
+        words.push(&rest[..end]);
+        rest = &rest[end..];
+    }
+    words
+}
+
+/// The main ranges of Blink's `Character::IsCJKIdeographOrSymbol` (ideographs, radicals, CJK
+/// punctuation, kana, full-width forms). DIVERGENCE: Blink keeps marks, emoji modifiers and
+/// script-less CJK symbols with the ideograph before them; that only matters for kerning across
+/// them, which CJK fonts do not do by default.
+fn is_cjk_ideograph_or_symbol(c: char) -> bool {
+    matches!(c as u32,
+        0x2E80..=0x2FDF | 0x2FF0..=0x31FF | 0x3200..=0x33FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF
+        | 0xF900..=0xFAFF | 0xFE30..=0xFE4F | 0xFF00..=0xFFEF | 0x20000..=0x3FFFD)
 }
 
 /// The size-dependent fixed-point factors.
@@ -717,6 +746,10 @@ mod tests {
             ("normal", "normal", "'Arial'", "Composer Name 1", 167.841796875),
             ("italic", "bold", "'Times New Roman'", "dolce espressivo", 131.630859375),
             ("normal", "normal", "'Times New Roman'", " lead", 38.310546875),
+            ("normal", "normal", "'Times New Roman'", "Un poco Adagio", 132.197265625),
+            ("normal", "bold", "'Times New Roman'", "OSMD Function Test - All", 223.720703125),
+            ("italic", "normal", "'Arial'", "Wolfgang Amadeus Mozart", 241.220703125),
+            ("normal", "normal", "'Times New Roman'", "\u{62d4}\u{8403}", 39.999969482421875),
         ];
         let m = TextMeasurer::shared();
         for (style, weight, family, text, width) in cases {
@@ -727,7 +760,7 @@ mod tests {
 
     fn reference_fonts_installed() -> bool {
         let m = TextMeasurer::shared();
-        ["arial", "times new roman", "noto sans", "dejavu sans"]
+        ["arial", "times new roman", "noto sans", "dejavu sans", "noto sans cjk kr"]
             .iter()
             .all(|f| m.match_face(f, REGULAR).is_some())
     }
@@ -735,7 +768,7 @@ mod tests {
     #[test]
     fn matches_chrome_calibration_goldens() {
         if !reference_fonts_installed() {
-            eprintln!("skipped: the goldens need Arial, Times New Roman, Noto Sans and DejaVu Sans");
+            eprintln!("skipped: the goldens need Arial, Times New Roman, Noto Sans, DejaVu Sans and Noto Sans CJK");
             return;
         }
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden/text/measure.json");

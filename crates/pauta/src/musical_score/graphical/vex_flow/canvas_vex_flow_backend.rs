@@ -413,7 +413,7 @@ impl CanvasRasterContext {
         let Some(paint) = self.paint(&self.state.fill.clone()) else { return };
         let Some(color) = self.premultiplied(&self.state.fill.clone()) else { return };
         let transform = self.state.transform;
-        let glyphs = self.measurer.layout(text, &self.state.font);
+        let glyphs = self.measurer.canvas_layout(text, &self.state.font);
         let t = transform;
         let masks = t.kx == 0.0 && t.ky == 0.0 && t.sx == t.sy && t.sx > 0.0;
         // positionMatrix = CTM pre-translated to the blob origin
@@ -560,6 +560,12 @@ fn parse_canvas_font(font: &str) -> Option<CssFont> {
         }
     }
     None
+}
+
+/// Canvas `measureText`: VexFlow reads `width`; a canvas `TextMetrics` has no `height`
+/// (undefined, so NaN).
+fn canvas_metrics(width: f64) -> TextMetrics {
+    TextMetrics { x: 0.0, y: 0.0, width, height: f64::NAN }
 }
 
 impl RenderContext for CanvasRasterContext {
@@ -741,7 +747,7 @@ impl RenderContext for CanvasRasterContext {
         self.draw_text(text, x, y);
     }
     fn measure_text(&mut self, text: &str) -> TextMetrics {
-        self.measurer.measure(text, &self.state.font)
+        canvas_metrics(self.measurer.advance_width(text, &self.state.font))
     }
 
     fn save(&mut self) {
