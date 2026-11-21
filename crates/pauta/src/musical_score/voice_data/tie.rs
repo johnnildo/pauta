@@ -36,7 +36,13 @@ impl Tie {
     pub fn get_tie_direction(&self, start_note: Option<NoteIx>) -> PlacementEnum {
         let Some(start_note) = start_note else { return self.tie_direction };
         match self.notes.iter().position(|&n| n == start_note) {
-            Some(i) => self.note_index_to_tie_direction.get(&i).copied().unwrap_or(self.tie_direction),
+            // `if (directionAtIndex)`: Above is 0 in JS, so it falls back to TieDirection
+            Some(i) => self
+                .note_index_to_tie_direction
+                .get(&i)
+                .copied()
+                .filter(|&d| d != PlacementEnum::Above)
+                .unwrap_or(self.tie_direction),
             None => self.tie_direction,
         }
     }

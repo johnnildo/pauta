@@ -84,7 +84,6 @@ fn check_sample(file: &str, full: &Value, calls: Option<&Value>) -> Result<(), S
 }
 
 #[test]
-#[ignore = "phase B: the VexFlow layer is not ported yet; run with --ignored for the numbers"]
 fn samples_match_osmd() {
     let full_dir = workspace_root().join("tests/golden/samples-full");
     let calls_dir = workspace_root().join("tests/golden/samples-calls");
