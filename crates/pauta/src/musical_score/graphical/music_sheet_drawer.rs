@@ -1,74 +1,50 @@
 //! Port of `src/MusicalScore/Graphical/MusicSheetDrawer.ts` (OSMD 1.9.7).
 //!
-//! OSMD's only subclass is `VexFlowMusicSheetDrawer`; here they are one type. The traversal
-//! (sheet, pages, systems, staff lines, labels, debug boxes, error and highlight underlays) is
-//! ported; the methods the VexFlow drawer implements with its backend are hooks marked
-//! `PHASE B`. Taken over from `VexFlowMusicSheetDrawer` already, since they need no VexFlow:
-//! the unit/pixel conversions (`unitInPixels` = 10) and the skyline/bottomline debug drawing.
+//! Port of `src/MusicalScore/Graphical/VexFlow/VexFlowMusicSheetDrawer.ts` too: OSMD's only
+//! subclass of `MusicSheetDrawer`, here one type. It draws through one [`VexFlowBackend`] per
+//! page (`backends`, created by `OpenSheetMusicDisplay`), each around a `RenderContext`.
 //!
-//! Until phase B, a hook only appends a [`DrawHook`] to `hook_log` (when it is `Some`), so the
-//! traversal can be tested. `SVGNode` assignments are left out (no DOM); the drawer's
-//! `graphicalMusicSheet` and `rules` are the `g` argument.
+//! `SVGNode`/`SVGElement` assignments and the DOM side (`getStemSVG`, the CSS classes OSMD adds
+//! to returned nodes) are left out; the drawer's `graphicalMusicSheet` and `rules` are the `g`
+//! argument. DIVERGENCE: `drawSheet` sets VexFlow's globals (`STAVE_LINE_THICKNESS`,
+//! `STEM_WIDTH`, `DEFAULT_NOTATION_FONT_SCALE`, `DEFAULT_TAB_FONT_SCALE`) from the rules;
+//! pauta-engrave has them as constants, equal to the values the default rules give, so rules
+//! that change `StaffLineWidth`, `StemWidth` or the VexFlow font scales have no effect.
 
 use crate::common::data_objects::{PointF2D, RectangleF2D};
+use crate::common::enums::FontStyles;
 use crate::common::enums::TextAlignmentEnum;
 use crate::common::js::{js_min, js_trim};
+use crate::musical_score::graphical::abstract_graphical_expression::GraphicalExpression;
 use crate::musical_score::graphical::abstract_graphical_expression::GraphicalExpressionKind;
 use crate::musical_score::graphical::bounding_box::BoundingBox;
 use crate::musical_score::graphical::drawing_enums::{GraphicalLayers, OutlineAndFillStyleEnum};
 use crate::musical_score::graphical::drawing_mode::{MusicSymbolDrawingStyle, PhonicScoreModes};
 use crate::musical_score::graphical::drawing_parameters::DrawingParameters;
+use crate::musical_score::graphical::graphical_continuous_dynamic_expression::GraphicalContinuousDynamicExpression;
+use crate::musical_score::graphical::graphical_glissando::GraphicalGlissando;
 use crate::musical_score::graphical::graphical_label::GraphicalLabel;
 use crate::musical_score::graphical::graphical_line::GraphicalLine;
+use crate::musical_score::graphical::graphical_measure::GraphicalMeasure;
 use crate::musical_score::graphical::graphical_measure::MeasureKind;
 use crate::musical_score::graphical::graphical_music_sheet::GraphicalMusicSheet;
+use crate::musical_score::graphical::graphical_note::GraphicalNote;
 use crate::musical_score::graphical::graphical_object::GraphicalObjectRef;
+use crate::musical_score::graphical::graphical_octave_shift::GraphicalOctaveShift;
+use crate::musical_score::graphical::graphical_pedal::GraphicalPedal;
 use crate::musical_score::graphical::ix::*;
 use crate::musical_score::graphical::music_symbol::MusicSymbol;
 use crate::musical_score::graphical::selection_end_symbol::SelectionEndSymbol;
 use crate::musical_score::graphical::selection_start_symbol::SelectionStartSymbol;
+use crate::musical_score::graphical::vex_flow::vex_flow_backend::VexFlowBackend;
+use crate::musical_score::graphical::vex_flow::vex_flow_instrument_bracket::InstrumentBracket;
 use crate::musical_score::label::Label;
+use crate::musical_score::voice_data::expressions::PlacementEnum;
 
 /// `unitInPixels` (VexFlowMusicSheetDrawer.ts): pixels per OSMD unit.
 pub const UNIT_IN_PIXELS: f64 = 10.0;
 
-/// A hook call recorded while the hooks are phase A stubs.
-#[derive(Clone, Debug, PartialEq)]
-pub enum DrawHook {
-    RenderRectangle {
-        rectangle: RectangleF2D,
-        layer: i32,
-        style_id: i32,
-        color_hex: Option<String>,
-        alpha: f64,
-    },
-    RenderLabel {
-        label: GraphicalLabelIx,
-        layer: i32,
-        bitmap_width: f64,
-        bitmap_height: f64,
-        height_in_pixel: f64,
-        screen_position: PointF2D,
-    },
-    DrawMeasure(GraphicalMeasureIx),
-    DrawLine {
-        start: PointF2D,
-        stop: PointF2D,
-        color: String,
-        line_width: f64,
-    },
-    DrawInstrumentBrace(InstrumentBracketIx, MusicSystemIx),
-    DrawGroupBracket(InstrumentBracketIx, MusicSystemIx),
-    DrawOctaveShifts(StaffLineIx),
-    DrawPedals(StaffLineIx),
-    DrawExpressions(StaffLineIx),
-    DrawInstantaneousDynamic(GraphicalExpressionIx),
-    DrawContinuousDynamic(GraphicalExpressionIx),
-    /// What `VexFlowMusicSheetDrawer.drawStaffLine` adds after the base traversal.
-    DrawSlursAndGlissandi(StaffLineIx),
-}
-
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct MusicSheetDrawer {
     pub drawing_parameters: DrawingParameters,
     pub split_screen_line_color: f64,
@@ -79,8 +55,14 @@ pub struct MusicSheetDrawer {
     pub sky_line_visible: bool,
     pub bottom_line_visible: bool,
     phonic_score_mode: PhonicScoreModes,
-    /// Phase A only: where the hook stubs record their calls.
-    pub hook_log: Option<Vec<DrawHook>>,
+    // VexFlowMusicSheetDrawer
+    /// `Backends`: one per drawn page.
+    pub backends: Vec<VexFlowBackend>,
+    /// `backend`: the index of the backend being drawn into.
+    backend: usize,
+    zoom: f64,
+    /// Counts the drawn pages (OSMD keeps it although `drawPage` uses `PageNumber`).
+    page_idx: usize,
 }
 
 impl MusicSheetDrawer {
@@ -94,7 +76,10 @@ impl MusicSheetDrawer {
             sky_line_visible: false,
             bottom_line_visible: false,
             phonic_score_mode: PhonicScoreModes::Manual,
-            hook_log: None,
+            backends: Vec::new(),
+            backend: 0,
+            zoom: 1.0,
+            page_idx: 0,
         }
     }
 
@@ -103,16 +88,37 @@ impl MusicSheetDrawer {
         self.phonic_score_mode = value;
     }
 
-    fn record(&mut self, call: DrawHook) {
-        if let Some(log) = self.hook_log.as_mut() {
-            log.push(call);
+    /// `this.backend`.
+    pub fn current_backend(&mut self) -> &mut VexFlowBackend {
+        let ix = self.backend;
+        self.backends.get_mut(ix).expect("VexFlowMusicSheetDrawer: no backend for the page")
+    }
+
+    pub fn clear(&mut self, g: &GraphicalMusicSheet) {
+        for backend in &mut self.backends {
+            backend.clear(&g.sheet.rules);
         }
     }
 
+    pub fn set_zoom(&mut self, zoom: f64) {
+        self.zoom = zoom;
+    }
+
     pub fn draw_sheet(&mut self, g: &mut GraphicalMusicSheet) {
-        // PHASE B: VexFlowMusicSheetDrawer.drawSheet first sets the VexFlow defaults (font stack,
-        // STAVE_LINE_THICKNESS, STEM_WIDTH, notation font scales) and assigns and scales one
-        // backend per page up to MaxPageToDrawNumber.
+        // VexFlowMusicSheetDrawer: the VexFlow globals are constants here (see the header)
+        self.page_idx = 0;
+        for page in g.music_pages.clone() {
+            if g[page].page_number.unwrap_or(f64::NAN) > g.sheet.rules.max_page_to_draw_number {
+                break;
+            }
+            let zoom = self.zoom;
+            let backend = self.backends.get_mut(self.page_idx).expect("VexFlowMusicSheetDrawer.drawSheet: no backend");
+            backend.graphical_music_page = Some(page);
+            backend.scale(zoom);
+            self.page_idx += 1;
+        }
+        self.page_idx = 0;
+        self.backend = 0;
         self.draw_split_screen_line();
         if self.drawing_parameters.draw_cursors {
             for line in g.cursors.clone() {
@@ -271,22 +277,16 @@ impl MusicSheetDrawer {
 
     fn draw_split_screen_line(&mut self) {}
 
-    /// PHASE B: VexFlowMusicSheetDrawer.renderRectangle (`backend.renderRectangle`).
+    /// `renderRectangle` (in pixels).
     pub fn render_rectangle(
         &mut self,
         rectangle: RectangleF2D,
-        layer: i32,
+        _layer: i32,
         style_id: i32,
         color_hex: Option<&str>,
         alpha: f64,
     ) {
-        self.record(DrawHook::RenderRectangle {
-            rectangle,
-            layer,
-            style_id,
-            color_hex: color_hex.map(str::to_string),
-            alpha,
-        });
+        self.current_backend().render_rectangle(rectangle, style_id, color_hex, alpha);
     }
 
     fn draw_scroll_indicator(&mut self) {}
@@ -295,32 +295,203 @@ impl MusicSheetDrawer {
 
     fn draw_selection_end_symbol(&mut self, _symbol: &SelectionEndSymbol) {}
 
-    /// PHASE B: VexFlowMusicSheetDrawer.renderLabel (`backend.renderText`, font from the label).
+    /// `renderLabel`: each text line at the screen position, one line height further down.
     #[allow(clippy::too_many_arguments)]
     pub fn render_label(
         &mut self,
-        _g: &GraphicalMusicSheet,
+        g: &GraphicalMusicSheet,
         graphical_label: GraphicalLabelIx,
-        layer: i32,
-        bitmap_width: f64,
-        bitmap_height: f64,
-        height_in_pixel: f64,
-        screen_position: PointF2D,
+        _layer: i32,
+        _bitmap_width: f64,
+        _bitmap_height: f64,
+        font_height_in_pixel: f64,
+        mut screen_position: PointF2D,
     ) {
-        self.record(DrawHook::RenderLabel {
-            label: graphical_label,
-            layer,
-            bitmap_width,
-            bitmap_height,
-            height_in_pixel,
-            screen_position,
-        });
+        let gl = &g[graphical_label];
+        if !gl.label.print {
+            return;
+        }
+        let rules = &g.sheet.rules;
+        let height = gl.label.font_height.expect("GraphicalLabel without fontHeight") * UNIT_IN_PIXELS;
+        let font = gl.label.font;
+        let mut color: Option<String> = None;
+        if rules.coloring_enabled {
+            color = gl.label.color_default.clone();
+            if let Some(c) = gl.color_xml.clone().filter(|c| !c.is_empty()) {
+                color = Some(c);
+            }
+            if color.as_deref().is_none_or(str::is_empty) {
+                color = rules.default_color_label.clone();
+            }
+        }
+        // `!fontStyle` is also true for FontStyles.Regular (0)
+        let font_style = match gl.label.font_style {
+            Some(style) if style != FontStyles::Regular => style,
+            _ => rules.default_font_style,
+        };
+        let Some(text_lines) = gl.text_lines.as_ref() else { return };
+        let several = text_lines.len() > 1;
+        for line in text_lines {
+            let x_offset_in_pixel = self.calculate_pixel_distance(line.x_offset);
+            let line_position = PointF2D::new(screen_position.x + x_offset_in_pixel, screen_position.y);
+            // OSMD passes the label's own font family (undefined: the backend's default)
+            self.current_backend().render_text(
+                rules,
+                height,
+                font_style,
+                font,
+                &line.text,
+                font_height_in_pixel,
+                line_position,
+                color.as_deref(),
+                gl.label.font_family.as_deref(),
+            );
+            screen_position.y += font_height_in_pixel;
+            if several {
+                screen_position.y += rules.spacing_between_text_lines;
+            }
+        }
     }
 
-    /// PHASE B: VexFlowMusicSheetDrawer.drawMeasure (stave, staff entries, lyrics, buzz rolls,
-    /// fingerings; the base class throws).
-    pub fn draw_measure(&mut self, _g: &GraphicalMusicSheet, measure: GraphicalMeasureIx) {
-        self.record(DrawHook::DrawMeasure(measure));
+    /// `drawMeasure`: the VexFlow measure at its absolute position, then its staff entries'
+    /// fingerings, chord symbols, lyrics and buzz rolls.
+    pub fn draw_measure(&mut self, g: &mut GraphicalMusicSheet, measure: GraphicalMeasureIx) {
+        let abs = g.boxes[g[measure].position_and_shape].absolute_position();
+        GraphicalMeasure::set_absolute_coordinates(g, measure, abs.x * UNIT_IN_PIXELS, abs.y * UNIT_IN_PIXELS);
+        // VexFlow errors are logged and drawing goes on
+        let _ = GraphicalMeasure::draw(g, measure, self.current_backend().get_context());
+        let mut new_buzz_roll_id = 0;
+        for staff_entry in g[measure].staff_entries.clone() {
+            self.draw_staff_entry(g, staff_entry);
+            new_buzz_roll_id = self.draw_buzz_rolls(g, staff_entry, new_buzz_roll_id);
+        }
+    }
+
+    /// Draws a "z" across the stem of every note with an unmeasured tremolo.
+    pub fn draw_buzz_rolls(
+        &mut self,
+        g: &GraphicalMusicSheet,
+        staff_entry: GraphicalStaffEntryIx,
+        mut new_buzz_roll_id: usize,
+    ) -> usize {
+        for &gve in &g[staff_entry].graphical_voice_entries {
+            for &note in &g[gve].notes {
+                let source = g.sheet.note(g[note].source_note);
+                if source.tremolo_info.as_ref().and_then(|t| t.tremolo_unmeasured) != Some(true) {
+                    continue;
+                }
+                let thickness = g.sheet.rules.tremolo_buzz_roll_thickness;
+                let base_length = 0.9;
+                let base_height = 0.5;
+                // always set in OSMD once VexFlow notes exist
+                let Some((vf_note, _)) = g[note].vf.vfnote else { continue };
+                let vf_note = &g.vf[vf_note];
+                let direction_sign = vf_note.get_stem_direction();
+                // OSMD tests `stemElement.getBbox` (not `getBBox`), which never exists, so it always
+                // takes the stem's own coordinates
+                let stem_height = vf_note.get_stem_length() / 10.0;
+                let stem = vf_note.get_stem().expect("buzz roll note without stem");
+                let mut stem_tip = PointF2D::new(stem.x_begin / 10.0, stem.y_top / 10.0);
+                if direction_sign == 1.0 {
+                    stem_tip.y -= stem_height;
+                }
+                let mut start_height = stem_tip.y + stem_height / 3.0;
+                if vf_note.get_beam_count() > 1.0 {
+                    start_height = stem_tip.y + (stem_height / 2.0);
+                    if direction_sign == -1.0 {
+                        start_height -= base_height + 0.2;
+                    }
+                }
+                let buzz_start_x = stem_tip.x - 0.5;
+                let buzz_start_y = start_height;
+                let movements = [
+                    PointF2D::new(0.0, -thickness),
+                    PointF2D::new(base_length - thickness, 0.0),
+                    PointF2D::new(-base_length + thickness, -base_height),
+                    PointF2D::new(0.0, -thickness),
+                    PointF2D::new(base_length, 0.0),
+                    PointF2D::new(0.0, thickness),
+                    PointF2D::new(-base_length + thickness, 0.0),
+                    PointF2D::new(base_length - thickness, base_height),
+                    PointF2D::new(0.0, thickness),
+                    PointF2D::new(-base_length, 0.0),
+                ];
+                let mut path_points = vec![PointF2D::new(buzz_start_x, buzz_start_y)];
+                for movement in movements {
+                    let current_point = *path_points.last().expect("not empty");
+                    path_points.push(PointF2D::new(current_point.x + movement.x, current_point.y - movement.y));
+                }
+                let page = GraphicalNote::parent_music_page(g, note);
+                self.draw_path(g, &path_points, page, true, Some(&format!("buzzRoll{new_buzz_roll_id}")));
+                new_buzz_roll_id += 1;
+            }
+        }
+        new_buzz_roll_id
+    }
+
+    /// `DrawOverlayLine`: a line on the given page's backend, after rendering.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_overlay_line(
+        &mut self,
+        g: &GraphicalMusicSheet,
+        start: PointF2D,
+        stop: PointF2D,
+        music_page: GraphicalMusicPageIx,
+        color: &str,
+        line_width: f64,
+        id: Option<&str>,
+    ) {
+        let page_number = g[music_page].page_number.unwrap_or(0.0);
+        if page_number == 0.0 || page_number > self.backends.len() as f64 || page_number < 1.0 {
+            return; // OSMD logs an invalid page number
+        }
+        let start = self.apply_screen_transformation(start);
+        let stop = self.apply_screen_transformation(stop);
+        let id = id.map(str::to_string).unwrap_or_else(|| {
+            format!(
+                "overlayLine {}/{}",
+                crate::common::js::js_number_to_string(start.x),
+                crate::common::js::js_number_to_string(start.y)
+            )
+        });
+        self.backends[page_number as usize - 1].render_line(start, stop, color, line_width * UNIT_IN_PIXELS, Some(&id));
+    }
+
+    /// `DrawPath`: a path on the backend of `music_page`.
+    pub fn draw_path(
+        &mut self,
+        g: &GraphicalMusicSheet,
+        input_points: &[PointF2D],
+        music_page: Option<GraphicalMusicPageIx>,
+        fill: bool,
+        id: Option<&str>,
+    ) {
+        let page_number = music_page.and_then(|p| g[p].page_number).expect("DrawPath: note without page");
+        let transformed_points = self.apply_screen_transformations(input_points);
+        let backend = self.backends.get_mut(page_number as usize - 1).expect("DrawPath: no backend for the page");
+        backend.render_path(&transformed_points, fill, id);
+    }
+
+    fn draw_staff_entry(&mut self, g: &mut GraphicalMusicSheet, staff_entry: GraphicalStaffEntryIx) {
+        for fingering_entry in g[staff_entry].fingering_entries.clone() {
+            self.draw_label(g, fingering_entry, GraphicalLayers::Notes as i32);
+        }
+        for container in g[staff_entry].graphical_chord_containers.clone() {
+            let label = g.chord_symbol_containers[container.ix()].graphical_label;
+            self.draw_label(g, label, GraphicalLayers::Notes as i32);
+        }
+        if g.sheet.rules.render_lyrics && !g[staff_entry].lyrics_entries.is_empty() {
+            let entries = g[staff_entry].lyrics_entries.clone();
+            self.draw_lyrics(g, &entries, GraphicalLayers::Notes as i32);
+        }
+    }
+
+    fn draw_lyrics(&mut self, g: &mut GraphicalMusicSheet, lyric_entries: &[GraphicalLyricEntryIx], layer: i32) {
+        for &lyrics_entry in lyric_entries {
+            let label = g[lyrics_entry].graphical_label;
+            g[label].label.color_default = g.sheet.rules.default_color_lyrics.clone();
+            self.draw_label(g, label, layer);
+        }
     }
 
     /// From `VexFlowMusicSheetDrawer.drawSkyLine`.
@@ -399,24 +570,28 @@ impl MusicSheetDrawer {
         }
     }
 
-    /// PHASE B: VexFlowMusicSheetDrawer.drawInstrumentBrace (`VexFlowInstrumentBrace.draw`).
     pub fn draw_instrument_brace(
         &mut self,
-        _g: &mut GraphicalMusicSheet,
+        g: &mut GraphicalMusicSheet,
         brace: InstrumentBracketIx,
-        system: MusicSystemIx,
+        _system: MusicSystemIx,
     ) {
-        self.record(DrawHook::DrawInstrumentBrace(brace, system));
+        let ctx = self.current_backend().get_context();
+        ctx.open_group(Some("brace"), None, None);
+        InstrumentBracket::draw(g, brace, ctx);
+        ctx.close_group();
     }
 
-    /// PHASE B: VexFlowMusicSheetDrawer.drawGroupBracket (`VexFlowInstrumentBracket.draw`).
     pub fn draw_group_bracket(
         &mut self,
-        _g: &mut GraphicalMusicSheet,
+        g: &mut GraphicalMusicSheet,
         bracket: InstrumentBracketIx,
-        system: MusicSystemIx,
+        _system: MusicSystemIx,
     ) {
-        self.record(DrawHook::DrawGroupBracket(bracket, system));
+        let ctx = self.current_backend().get_context();
+        ctx.open_group(Some("bracket"), None, None);
+        InstrumentBracket::draw(g, bracket, ctx);
+        ctx.close_group();
     }
 
     pub fn is_visible(&self, _psi: &BoundingBox) -> bool {
@@ -537,9 +712,10 @@ impl MusicSheetDrawer {
 
     fn draw_system_line_object(&mut self, _g: &GraphicalMusicSheet, _system_line: SystemLineIx) {}
 
+    /// Wrapped in a context group (OSMD gives the returned SVG node the class "staffline" and an
+    /// id; the context call itself has no arguments).
     pub fn draw_staff_line(&mut self, g: &mut GraphicalMusicSheet, staff_line: StaffLineIx) {
-        // PHASE B: VexFlowMusicSheetDrawer.drawStaffLine wraps this in a context group
-        // ("staffline", id from instrument name/id and staff id).
+        self.current_backend().get_context().open_group(None, None, None);
         for measure in g[staff_line].measures.clone() {
             self.draw_measure(g, measure);
         }
@@ -556,9 +732,84 @@ impl MusicSheetDrawer {
         if self.bottom_line_visible {
             self.draw_bottom_line(g, staff_line);
         }
-        // PHASE B: VexFlowMusicSheetDrawer.drawStaffLine then draws the slurs (RenderSlurs) and
-        // glissandi (RenderGlissandi) at the staff line's absolute position.
-        self.record(DrawHook::DrawSlursAndGlissandi(staff_line));
+        let absolute_pos = g.boxes[g[staff_line].position_and_shape].absolute_position();
+        if g.sheet.rules.render_slurs {
+            self.draw_slurs(g, staff_line, absolute_pos);
+        }
+        if g.sheet.rules.render_glissandi {
+            self.draw_glissandi(g, staff_line, absolute_pos);
+        }
+        self.current_backend().get_context().close_group();
+    }
+
+    fn draw_slurs(&mut self, g: &GraphicalMusicSheet, staff_line: StaffLineIx, absolute_pos: PointF2D) {
+        for &graphical_slur in &g[staff_line].graphical_slurs {
+            // crossed slurs are not drawn: their curve is not calculated
+            if g.sheet.slur(g[graphical_slur].slur).is_crossed(&g.sheet) {
+                continue;
+            }
+            self.draw_slur(g, graphical_slur, absolute_pos);
+        }
+    }
+
+    fn draw_glissandi(&mut self, g: &mut GraphicalMusicSheet, staff_line: StaffLineIx, absolute_pos: PointF2D) {
+        for glissando in g[staff_line].graphical_glissandi.clone() {
+            self.draw_glissando(g, glissando, absolute_pos);
+        }
+    }
+
+    fn draw_glissando(&mut self, g: &mut GraphicalMusicSheet, glissando: GraphicalGlissandoIx, abs: PointF2D) {
+        let staff_line = g[glissando].staff_line.expect("GraphicalGlissando without StaffLine");
+        if !g.sheet.staff(g[staff_line].parent_staff).is_tab {
+            GraphicalGlissando::calculate_line(g, glissando);
+        }
+        if let Some(line) = g[glissando].line.clone() {
+            // y stays: calculateLine works with absolute y positions
+            let new_start = PointF2D::new(line.start.x + abs.x, line.start.y);
+            let new_end = PointF2D::new(line.end.x + abs.x, line.end.y);
+            let color = g[glissando].color.clone().unwrap_or_else(|| "#000000FF".to_string());
+            let width = g[glissando].width.unwrap_or(0.2);
+            self.draw_line(new_start, new_end, &color, width);
+        } else {
+            let ctx = self.current_backend().get_context();
+            let vf = &mut g.vf;
+            if let Some(tie) = g.glissandi[glissando.ix()].vf.vf_tie.as_mut() {
+                let _ = tie.draw(vf, ctx);
+            }
+        }
+    }
+
+    fn draw_slur(&mut self, g: &GraphicalMusicSheet, graphical_slur: GraphicalSlurIx, abs: PointF2D) {
+        let curve = &g[graphical_slur].curve;
+        let mut p1 = PointF2D::new(curve.bezier_start_pt.x + abs.x, curve.bezier_start_pt.y + abs.y);
+        let mut p2 = PointF2D::new(curve.bezier_start_control_pt.x + abs.x, curve.bezier_start_control_pt.y + abs.y);
+        let mut p3 = PointF2D::new(curve.bezier_end_control_pt.x + abs.x, curve.bezier_end_control_pt.y + abs.y);
+        let mut p4 = PointF2D::new(curve.bezier_end_pt.x + abs.x, curve.bezier_end_pt.y + abs.y);
+        let mut curve_points_in_pixels = vec![
+            self.apply_screen_transformation(p1),
+            self.apply_screen_transformation(p2),
+            self.apply_screen_transformation(p3),
+            self.apply_screen_transformation(p4),
+        ];
+        // a second, outer curve gives the slur its thickness
+        if g[graphical_slur].placement == Some(PlacementEnum::Above) {
+            p1.y -= 0.05;
+            p2.y -= 0.3;
+            p3.y -= 0.3;
+            p4.y -= 0.05;
+        } else {
+            p1.y += 0.05;
+            p2.y += 0.3;
+            p3.y += 0.3;
+            p4.y += 0.05;
+        }
+        curve_points_in_pixels.push(self.apply_screen_transformation(p1));
+        curve_points_in_pixels.push(self.apply_screen_transformation(p2));
+        curve_points_in_pixels.push(self.apply_screen_transformation(p3));
+        curve_points_in_pixels.push(self.apply_screen_transformation(p4));
+        let start_note = g.sheet.slur(g[graphical_slur].slur).start_note.and_then(|n| GraphicalNote::from_note(g, n));
+        let svg_id = start_note.and_then(|n| GraphicalNote::get_svg_id(g, n));
+        self.current_backend().render_curve(&curve_points_in_pixels, svg_id.as_deref());
     }
 
     /// Moves the staff line's lyric lines to absolute coordinates (in place, as OSMD does) and
@@ -577,20 +828,40 @@ impl MusicSheetDrawer {
         }
     }
 
-    /// PHASE B: VexFlowMusicSheetDrawer.drawExpressions (instantaneous and continuous dynamics,
-    /// tempo, unknown expressions; the base class does nothing).
-    pub fn draw_expressions(&mut self, _g: &mut GraphicalMusicSheet, staff_line: StaffLineIx) {
-        self.record(DrawHook::DrawExpressions(staff_line));
+    /// Instantaneous and continuous dynamics, tempo and unknown expressions.
+    pub fn draw_expressions(&mut self, g: &mut GraphicalMusicSheet, staff_line: StaffLineIx) {
+        for expression in g[staff_line].abstract_expressions.clone() {
+            match &g[expression].kind {
+                GraphicalExpressionKind::InstantaneousDynamic(_) => self.draw_instantaneous_dynamic(g, expression),
+                GraphicalExpressionKind::InstantaneousTempo(_) => {
+                    let parent_measure = GraphicalExpression::source_expression(g, expression).parent_measure;
+                    // `undefined <= 1` is false
+                    let first_measure =
+                        parent_measure.is_some_and(|m| g.sheet.source_measures[m.ix()].measure_number <= 1);
+                    if first_measure && !g.sheet.rules.render_first_tempo_expression {
+                        continue;
+                    }
+                    let label = g[expression].label.expect("GraphicalInstantaneousTempoExpression without label");
+                    self.draw_label(g, label, GraphicalLayers::Notes as i32);
+                }
+                GraphicalExpressionKind::ContinuousDynamic(_) => self.draw_continuous_dynamic(g, expression),
+                GraphicalExpressionKind::Unknown(_) => {
+                    let label = g[expression].label.expect("GraphicalUnknownExpression without label");
+                    self.draw_label(g, label, GraphicalLayers::Notes as i32);
+                }
+            }
+        }
     }
 
     pub fn draw_graphical_line(&mut self, graphical_line: &GraphicalLine, line_width: f64, color_or_style: &str) {
         self.draw_line(graphical_line.start, graphical_line.end, color_or_style, line_width);
     }
 
-    /// PHASE B: VexFlowMusicSheetDrawer.drawLine (`backend.renderLine` in pixels; VexFlow's
-    /// defaults are colour "#000000FF" and width 0.2).
+    /// `drawLine` (OSMD's defaults: colour "#000000FF", width 0.2 units).
     pub fn draw_line(&mut self, start: PointF2D, stop: PointF2D, color: &str, line_width: f64) {
-        self.record(DrawHook::DrawLine { start, stop, color: color.to_string(), line_width });
+        let start = self.apply_screen_transformation(start);
+        let stop = self.apply_screen_transformation(stop);
+        self.current_backend().render_line(start, stop, color, line_width * UNIT_IN_PIXELS, None);
     }
 
     pub fn draw_dashes(&mut self, g: &GraphicalMusicSheet, lyrics_dashes: &[GraphicalLabelIx]) {
@@ -599,14 +870,31 @@ impl MusicSheetDrawer {
         }
     }
 
-    /// PHASE B: VexFlowMusicSheetDrawer.drawOctaveShifts (the base class does nothing).
-    pub fn draw_octave_shifts(&mut self, _g: &mut GraphicalMusicSheet, staff_line: StaffLineIx) {
-        self.record(DrawHook::DrawOctaveShifts(staff_line));
+    pub fn draw_octave_shifts(&mut self, g: &mut GraphicalMusicSheet, staff_line: StaffLineIx) {
+        for octave_shift in g[staff_line].octave_shifts.clone() {
+            let Some(mut text_bracket) = GraphicalOctaveShift::get_text_bracket(g, octave_shift) else {
+                continue; // VexFlow throws without a start note; OSMD logs it
+            };
+            if let Some(color) = g.sheet.rules.default_color_music.clone().filter(|c| !c.is_empty()) {
+                text_bracket.render_options.color = color;
+            }
+            let ctx = self.current_backend().get_context();
+            // VexFlow errors are logged
+            let _ = text_bracket.draw(&mut g.vf, ctx);
+        }
     }
 
-    /// PHASE B: VexFlowMusicSheetDrawer.drawPedals (abstract in the base class).
-    pub fn draw_pedals(&mut self, _g: &mut GraphicalMusicSheet, staff_line: StaffLineIx) {
-        self.record(DrawHook::DrawPedals(staff_line));
+    pub fn draw_pedals(&mut self, g: &mut GraphicalMusicSheet, staff_line: StaffLineIx) {
+        for pedal in g[staff_line].pedals.clone() {
+            let mut pedal_marking = GraphicalPedal::get_pedal_marking(g, pedal);
+            // OSMD assigns DefaultColorMusic even when it is undefined; the default rules set it
+            if let Some(color) = g.sheet.rules.default_color_music.clone() {
+                pedal_marking.render_options.color = color;
+            }
+            let ctx = self.current_backend().get_context();
+            // VexFlow errors are not caught here in OSMD either; the port skips the marking
+            let _ = pedal_marking.draw(&mut g.vf, ctx);
+        }
     }
 
     /// Draws the five staff lines at the staff line's position (unused by OSMD).
@@ -618,20 +906,30 @@ impl MusicSheetDrawer {
         }
     }
 
-    /// PHASE B: VexFlowMusicSheetDrawer.drawInstantaneousDynamic (the base class throws).
     pub fn draw_instantaneous_dynamic(
         &mut self,
-        g: &GraphicalMusicSheet,
+        g: &mut GraphicalMusicSheet,
         instantaneous_dynamic: GraphicalExpressionIx,
     ) {
-        debug_assert!(matches!(g[instantaneous_dynamic].kind, GraphicalExpressionKind::InstantaneousDynamic(_)));
-        self.record(DrawHook::DrawInstantaneousDynamic(instantaneous_dynamic));
+        let label = g[instantaneous_dynamic].label.expect("VexFlowInstantaneousDynamicExpression without label");
+        self.draw_label(g, label, GraphicalLayers::Notes as i32);
     }
 
-    /// PHASE B: VexFlowMusicSheetDrawer.drawContinuousDynamic (the base class throws).
-    pub fn draw_continuous_dynamic(&mut self, g: &GraphicalMusicSheet, expression: GraphicalExpressionIx) {
-        debug_assert!(matches!(g[expression].kind, GraphicalExpressionKind::ContinuousDynamic(_)));
-        self.record(DrawHook::DrawContinuousDynamic(expression));
+    /// A verbal one as its label, a wedge as its lines.
+    pub fn draw_continuous_dynamic(&mut self, g: &mut GraphicalMusicSheet, expression: GraphicalExpressionIx) {
+        if GraphicalContinuousDynamicExpression::is_verbal(g, expression) {
+            let label = g[expression].label.expect("verbal continuous dynamic without label");
+            self.draw_label(g, label, GraphicalLayers::Notes as i32);
+        } else {
+            let GraphicalExpressionKind::ContinuousDynamic(cd) = &g[expression].kind else { return };
+            let lines = cd.lines.clone();
+            let abs = g.boxes[g[g[expression].parent_staff_line].position_and_shape].absolute_position();
+            for line in lines {
+                let start = PointF2D::new(abs.x + line.start.x, abs.y + line.start.y);
+                let end = PointF2D::new(abs.x + line.end.x, abs.y + line.end.y);
+                self.draw_line(start, end, line.color_hex.as_deref().unwrap_or("#000000"), line.width);
+            }
+        }
     }
 
     /// Empty in OSMD (no subclass draws symbols).
@@ -650,8 +948,13 @@ impl MusicSheetDrawer {
     }
 
     pub fn draw_page(&mut self, g: &mut GraphicalMusicSheet, page: GraphicalMusicPageIx) {
-        // PHASE B: VexFlowMusicSheetDrawer.drawPage selects backends[PageNumber - 1] first and
-        // advances pageIdx afterwards.
+        // VexFlowMusicSheetDrawer: the page's backend
+        self.backend = g[page].page_number.expect("drawPage: page without PageNumber") as usize - 1;
+        self.draw_page_base(g, page);
+        self.page_idx += 1;
+    }
+
+    fn draw_page_base(&mut self, g: &mut GraphicalMusicSheet, page: GraphicalMusicPageIx) {
         if !self.is_visible(&g.boxes[g[page].position_and_shape]) {
             return;
         }
@@ -901,18 +1204,57 @@ impl MusicSheetDrawer {
 mod tests {
     use super::*;
     use crate::common::enums::DrawingParametersEnum;
-    use crate::musical_score::graphical::graphical_music_sheet::test_support::hand_built_sheet;
+    use crate::musical_score::graphical::graphical_music_sheet::test_support::{HandBuilt, hand_built_sheet};
+    use pauta_engrave::recording_context::{Arg, Call, RecordingContext};
+    use pauta_engrave::stave::{Stave, StaveOptions};
+
+    /// The hand-built sheet as page 1, its measures with VexFlow staves.
+    fn sheet() -> HandBuilt {
+        let mut hb = hand_built_sheet();
+        let g = &mut hb.g;
+        g[hb.page].page_number = Some(1.0);
+        for m in hb.measures {
+            let stave = g.vf.add_stave(Stave::new(0.0, 0.0, 50.0, StaveOptions::default()));
+            g[m].vf.stave = Some(stave);
+        }
+        hb
+    }
 
     fn recording_drawer(g: &mut GraphicalMusicSheet) -> MusicSheetDrawer {
         let mut drawer =
             MusicSheetDrawer::new(DrawingParameters::new(DrawingParametersEnum::Default, &mut g.sheet.rules));
-        drawer.hook_log = Some(Vec::new());
+        drawer.backends.push(VexFlowBackend::new_svg(Box::new(RecordingContext::new()), 1.0));
         drawer
     }
 
+    fn calls(drawer: &MusicSheetDrawer) -> Vec<Call> {
+        drawer.backends[0].context().as_any().downcast_ref::<RecordingContext>().expect("recording").calls.clone()
+    }
+
+    fn call(name: &str, args: Vec<Arg>) -> Call {
+        Call { name: name.to_string(), args }
+    }
+
+    fn n(v: f64) -> Arg {
+        Arg::Num(v)
+    }
+
+    fn st(v: &str) -> Arg {
+        Arg::Str(v.to_string())
+    }
+
+    /// The calls from the first `name` call on.
+    fn from<'a>(calls: &'a [Call], name: &str, first_arg: Option<Arg>) -> &'a [Call] {
+        let i = calls
+            .iter()
+            .position(|c| c.name == name && first_arg.as_ref().is_none_or(|a| c.args.first() == Some(a)))
+            .unwrap_or_else(|| panic!("no {name} call"));
+        &calls[i..]
+    }
+
     #[test]
-    fn traversal_order_and_label_position() {
-        let mut hb = hand_built_sheet();
+    fn sheet_scale_staff_line_group_and_label() {
+        let mut hb = sheet();
         let g = &mut hb.g;
         let page_bb = g[hb.page].position_and_shape;
         let label =
@@ -925,32 +1267,31 @@ mod tests {
 
         let mut drawer = recording_drawer(g);
         drawer.draw_sheet(g);
-        let sl = hb.staff_line;
+        let calls = calls(&drawer);
+        assert_eq!(calls[0], call("scale", vec![n(1.0), n(1.0)]));
+        // the staff line is a group around its measures (stave drawn at the measure position)
+        assert_eq!(calls[1], call("openGroup", vec![Arg::Null, Arg::Null, Arg::Null]));
+        let staves = calls.iter().rposition(|c| c.name == "fillRect").unwrap();
+        let text = calls.iter().position(|c| c.name == "fillText").unwrap();
+        assert!(staves < text, "page labels come after the systems");
+        // "Title": 50 x 24 px bitmap centred above (500, 50); the baseline one line lower
+        assert_eq!(calls[text - 3], call("save", vec![]));
         assert_eq!(
-            drawer.hook_log.unwrap(),
+            from(&calls, "openGroup", Some(st("text")))[..3].to_vec(),
             vec![
-                DrawHook::DrawMeasure(hb.measures[0]),
-                DrawHook::DrawMeasure(hb.measures[1]),
-                DrawHook::DrawOctaveShifts(sl),
-                DrawHook::DrawPedals(sl),
-                DrawHook::DrawExpressions(sl),
-                DrawHook::DrawSlursAndGlissandi(sl),
-                // "Title": width 5, height 2 -> 50 x ceil(20 * 1.2) px, centered above (500, 50)
-                DrawHook::RenderLabel {
-                    label,
-                    layer: GraphicalLayers::Notes as i32,
-                    bitmap_width: 50.0,
-                    bitmap_height: 24.0,
-                    height_in_pixel: 20.0,
-                    screen_position: PointF2D::new(475.0, 26.0),
-                },
+                call("openGroup", vec![st("text"), Arg::Null, Arg::Null]),
+                call("setFont", vec![st("Times New Roman"), n(20.0), st("normal")]),
+                call("fillText", vec![st("Title"), n(475.0), n(46.0)]),
             ]
         );
+        assert_eq!(calls[text + 1..], [call("closeGroup", vec![]), call("restore", vec![])]);
+        let rc = drawer.backends[0].context().as_any().downcast_ref::<RecordingContext>().unwrap();
+        assert_eq!(rc.font.font.size, "10pt", "the px font size is undone by restore");
     }
 
     #[test]
     fn cursor_errors_and_page_limit() {
-        let mut hb = hand_built_sheet();
+        let mut hb = sheet();
         let g = &mut hb.g;
         g.cursors.push(GraphicalLine::new(
             PointF2D::new(10.0, 0.0),
@@ -964,93 +1305,100 @@ mod tests {
         let mut drawer = recording_drawer(g);
         drawer.drawing_parameters.draw_errors = true;
         drawer.draw_sheet(g);
-        let log = drawer.hook_log.take().unwrap();
-        assert_eq!(
-            log[0],
-            DrawHook::RenderRectangle {
-                rectangle: RectangleF2D::new(85.0, 0.0, 30.0, 200.0),
-                layer: GraphicalLayers::Cursor as i32,
-                style_id: OutlineAndFillStyleEnum::PlaybackCursor as i32,
-                color_hex: None,
-                alpha: 1.0,
-            }
-        );
+        let rects: Vec<Call> = calls(&drawer).into_iter().filter(|c| c.name == "fillRect").collect();
+        assert_eq!(rects[0], call("fillRect", vec![n(85.0), n(0.0), n(30.0), n(200.0)]));
         // second measure at (10, 12), border right 5: an underlay 4 high centred on y 14
-        assert_eq!(
-            *log.last().unwrap(),
-            DrawHook::RenderRectangle {
-                rectangle: RectangleF2D::new(100.0, 120.0, 50.0, 40.0),
-                layer: GraphicalLayers::MeasureError as i32,
-                style_id: OutlineAndFillStyleEnum::ErrorUnderlay as i32,
-                color_hex: None,
-                alpha: 1.0,
-            }
-        );
+        assert_eq!(*rects.last().unwrap(), call("fillRect", vec![n(100.0), n(120.0), n(50.0), n(40.0)]));
+        let mut drawer = recording_drawer(g);
         g.sheet.rules.max_page_to_draw_number = 0.0;
-        drawer.hook_log = Some(Vec::new());
         drawer.draw_sheet(g);
-        assert_eq!(drawer.hook_log.unwrap().len(), 1, "only the cursor");
+        let rects: Vec<Call> = calls(&drawer).into_iter().filter(|c| c.name == "fillRect").collect();
+        assert_eq!(rects.len(), 1, "only the cursor: {rects:?}");
     }
 
     #[test]
     fn sky_line_is_drawn_as_steps() {
-        let mut hb = hand_built_sheet();
+        let mut hb = sheet();
         let g = &mut hb.g;
         let sl = hb.staff_line;
         g[sl].sky_bottom_line.sky_line = Some(vec![0.0, 0.0, -1.0, -1.0, 0.0]);
         let mut drawer = recording_drawer(g);
         drawer.draw_sky_line(g, sl);
-        // staff line at (5, 12), width 10, sampling unit 3
-        let p = PointF2D::new;
-        let lines: Vec<(PointF2D, PointF2D)> = drawer
-            .hook_log
-            .unwrap()
-            .into_iter()
-            .map(|h| match h {
-                DrawHook::DrawLine { start, stop, color, line_width } => {
-                    assert_eq!((color.as_str(), line_width), ("#FF0000FF", 0.2));
-                    (start, stop)
-                }
+        let calls = calls(&drawer);
+        // staff line at (5, 12), width 10, sampling unit 3; lines in px
+        let lines: Vec<(f64, f64, f64, f64)> = calls
+            .windows(2)
+            .filter(|w| w[0].name == "moveTo")
+            .map(|w| match (&w[0].args[..], &w[1].args[..]) {
+                ([Arg::Num(a), Arg::Num(b)], [Arg::Num(c), Arg::Num(d)]) => (*a, *b, *c, *d),
                 other => panic!("{other:?}"),
             })
             .collect();
-        let x2 = 2.0 / 3.0 + 5.0;
-        let x4 = 4.0 / 3.0 + 5.0;
+        let x2 = (2.0 / 3.0 + 5.0) * 10.0;
+        let x4 = (4.0 / 3.0 + 5.0) * 10.0;
         assert_eq!(
             lines,
             vec![
-                (p(5.0, 12.0), p(x2, 12.0)),
-                (p(x2, 12.0), p(x2, 11.0)),
-                (p(x2, 11.0), p(x4, 11.0)),
-                (p(x4, 11.0), p(x4, 12.0)),
-                (p(x4, 12.0), p(15.0, 12.0)),
+                (50.0, 120.0, x2, 120.0),
+                (x2, 120.0, x2, 110.0),
+                (x2, 110.0, x4, 110.0),
+                (x4, 110.0, x4, 120.0),
+                (x4, 120.0, 150.0, 120.0),
             ]
         );
+        assert_eq!(
+            from(&calls, "save", None)[..5].to_vec(),
+            vec![
+                call("save", vec![]),
+                call("openGroup", vec![st("line"), Arg::Null, Arg::Null]),
+                call("beginPath", vec![]),
+                call("moveTo", vec![n(50.0), n(120.0)]),
+                call("lineTo", vec![n(x2), n(120.0)]),
+            ]
+        );
+        assert!(calls.contains(&call("=lineWidth", vec![n(2.0)])));
     }
 
     #[test]
     fn debug_boxes_of_one_class() {
-        let mut hb = hand_built_sheet();
+        let mut hb = sheet();
         let g = &mut hb.g;
         let mut drawer = recording_drawer(g);
         drawer.drawable_bounding_box_element = Some("VexFlowMeasure".to_string());
         drawer.draw_sheet(g);
-        let rects: Vec<DrawHook> =
-            drawer.hook_log.unwrap().into_iter().filter(|h| matches!(h, DrawHook::RenderRectangle { .. })).collect();
-        // per measure: two cross lines (layer - 1) and the translucent box (layer as style id)
-        assert_eq!(rects.len(), 6);
+        let rects: Vec<Call> = calls(&drawer).into_iter().filter(|c| c.name == "fillRect").collect();
+        // the staves' lines, then per measure two cross lines and the translucent box
+        let boxes = &rects[rects.len() - 6..];
         // first measure at (5, 12); margins never set, so the margin box spans the borders
-        assert_eq!(
-            rects[2],
-            DrawHook::RenderRectangle {
-                rectangle: RectangleF2D::new(50.0, 120.0, 50.0, 40.0),
-                layer: GraphicalLayers::Background as i32,
-                style_id: 3,
-                color_hex: None,
-                alpha: 0.5,
-            }
-        );
-        assert!(matches!(rects[0], DrawHook::RenderRectangle { layer: 2, .. }));
+        assert_eq!(boxes[2], call("fillRect", vec![n(50.0), n(120.0), n(50.0), n(40.0)]));
         assert_eq!(MusicSheetDrawer::class_name(g, GraphicalObjectRef::Measure(hb.measures[0])), "VexFlowMeasure");
+    }
+
+    #[test]
+    fn slur_curve_with_thickness() {
+        let (mut g, slur, _) = crate::musical_score::graphical::graphical_slur::tests::fixture(PlacementEnum::Above);
+        let mut drawer = recording_drawer(&mut g);
+        g[slur].curve.bezier_start_pt = PointF2D::new(1.0, 0.0);
+        g[slur].curve.bezier_start_control_pt = PointF2D::new(2.0, -1.0);
+        g[slur].curve.bezier_end_control_pt = PointF2D::new(3.0, -1.0);
+        g[slur].curve.bezier_end_pt = PointF2D::new(4.0, 0.0);
+        g[slur].placement = Some(PlacementEnum::Above);
+        drawer.draw_slur(&g, slur, PointF2D::new(10.0, 20.0));
+        let calls = calls(&drawer);
+        assert_eq!(calls[0].name, "openGroup");
+        assert_eq!(calls[0].args[0], st("curve"));
+        assert_eq!(calls[2], call("moveTo", vec![n(110.0), n(200.0)]));
+        // the outer curve is 0.3 units higher at the control points, drawn backwards
+        let y = |v: f64| v * 10.0;
+        assert_eq!(calls[4], call("lineTo", vec![n(140.0), n(y(20.0 - 0.05))]));
+        assert_eq!(
+            calls[5],
+            call(
+                "bezierCurveTo",
+                vec![n(130.0), n(y(19.0 - 0.3)), n(120.0), n(y(19.0 - 0.3)), n(110.0), n(y(20.0 - 0.05))]
+            )
+        );
+        assert_eq!(calls[7].name, "closePath");
+        assert_eq!(calls[8].name, "fill");
     }
 }

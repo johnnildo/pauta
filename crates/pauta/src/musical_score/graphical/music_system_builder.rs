@@ -584,7 +584,9 @@ impl MusicSystemBuilder {
         }
         let mut total_begin_instruction_length_x: f64 = 0.0;
         let source_measure = g[measures[0]].parent_source_measure.expect("measure without parentSourceMeasure");
+        let mut staves = Vec::new();
         for (idx, &measure) in measures.iter().enumerate() {
+            staves.push(GraphicalMeasure::get_vf_stave(g, measure));
             let staff_index = self.visible_staff_indices[idx];
             let begin_instructions_staff_entry = g.sheet.source_measures[source_measure.ix()]
                 .first_instructions_staff_entries
@@ -601,7 +603,8 @@ impl MusicSystemBuilder {
             );
             total_begin_instruction_length_x = js_max(total_begin_instruction_length_x, begin_instruction_length_x);
         }
-        // PHASE B: staves[0].formatBegModifiers(staves) over the measures' VF staves (x-aligns the begin modifiers).
+        // x-aligns the begin modifiers (e.g. time signatures of transposing instruments)
+        pauta_engrave::stave::Stave::format_beg_modifiers(&mut g.vf, &staves);
         total_begin_instruction_length_x
     }
 
@@ -890,7 +893,7 @@ impl MusicSystemBuilder {
             let measure = gmeasures[vis_staff_idx];
             let staff_line = g[current_system].staff_lines[vis_staff_idx];
             g[staff_line].measures.push(measure);
-            g[measure].parent_staff_line = Some(staff_line);
+            GraphicalMeasure::set_parent_staff_line(g, measure, Some(staff_line));
         }
         MusicSystem::add_graphical_measures(g, current_system, gmeasures);
     }
@@ -1651,10 +1654,10 @@ mod tests {
         assert!(g.sheet.source_measures[1].rhythm_printed.is_none());
         let first = g[g[b.music_systems[0]].staff_lines[0]].measures[0];
         assert!(g[first].initially_active_clef.is_some());
-        // the rhythm right margin widens only the first measure's begin instructions
+        // the time signature and its right margin widen only the first measure's begin instructions
         let second = g[g[b.music_systems[0]].staff_lines[0]].measures[1];
         let r = &g.sheet.rules;
-        assert!((g[first].begin_instructions_width - (r.measure_left_margin + r.rhythm_right_margin)).abs() < 1e-9);
-        assert!((g[second].begin_instructions_width - r.measure_left_margin).abs() < 1e-9);
+        assert!(g[first].begin_instructions_width > g[second].begin_instructions_width + r.rhythm_right_margin);
+        assert!(g[second].begin_instructions_width >= r.measure_left_margin);
     }
 }

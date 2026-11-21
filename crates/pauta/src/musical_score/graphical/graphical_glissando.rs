@@ -24,7 +24,10 @@ pub struct GraphicalGlissando {
 
 /// VexFlow part: filled in phase B (`vfTie: VF.StaveTie`).
 #[derive(Clone, Debug, Default)]
-pub struct VexFlowGlissandoPart {}
+pub struct VexFlowGlissandoPart {
+    /// `vfTie`: the tab glissando drawn as a VexFlow tie.
+    pub vf_tie: Option<pauta_engrave::stavetie::StaveTie>,
+}
 
 impl GraphicalGlissando {
     pub fn new(glissando: GlissandoIx) -> Self {

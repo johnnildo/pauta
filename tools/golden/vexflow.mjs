@@ -16,6 +16,7 @@ import { tmpdir, homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { cases } from "./vexflow-cases.mjs";
+import { recorderSource } from "./recorder.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const vexSrc = resolve(process.env.VEXFLOW_SRC ?? join(homedir(), "repos/reference/vexflow-1.2.93-osmd/src"));
@@ -44,46 +45,6 @@ function pageMain(cases, wantSvg) {
   const Vex = VexModule.default;
   const VF = Vex.Flow;
   const path = (p) => p.split(".").reduce((o, k) => o[k], VF);
-  const plain = (v) => {
-    if (v === undefined) return null;
-    if (typeof v === "number" || typeof v === "string" || typeof v === "boolean" || v === null) return v;
-    if (Array.isArray(v)) return v.map(plain);
-    if (typeof v === "object") {
-      // esbuild renames some classes to `_Name`.
-      if (v.constructor !== Object) return `<${v.constructor.name.replace(/^_+/, "")}>`;
-      const o = {};
-      for (const k of Object.keys(v)) o[k] = plain(v[k]);
-      return o;
-    }
-    return String(v);
-  };
-
-  function recorder(target, calls, measures) {
-    const proxy = new Proxy(target, {
-      get(t, prop) {
-        const v = t[prop];
-        if (typeof v !== "function") return v;
-        return (...a) => {
-          const r = v.apply(t, a);
-          if (prop === "measureText") {
-            calls.push([prop, plain(a[0])]);
-            measures.push({ text: a[0], font: [t.attributes["font-family"], t.attributes["font-size"],
-              t.attributes["font-weight"], t.attributes["font-style"]], width: r.width, height: r.height });
-          } else {
-            calls.push([prop, ...a.map(plain)]);
-          }
-          return r === t ? proxy : r;
-        };
-      },
-      set(t, prop, value) {
-        calls.push(["=" + String(prop), plain(value)]);
-        t[prop] = value;
-        return true;
-      },
-    });
-    return proxy;
-  }
-
   const results = [];
   for (const c of cases) {
     VF.Element.ID = 1000;
@@ -181,7 +142,7 @@ function runAll(selected) {
 <script src="file://${bundle}"></script></head>
 <body><pre id="golden"></pre><pre id="error"></pre>
 <script>
-${pageMain.toString()}
+${recorderSource()}${pageMain.toString()}
 try {
   const r = pageMain(${lit(selected)}, ${svgDir !== null});
   const bytes = new TextEncoder().encode(JSON.stringify(r));

@@ -1,8 +1,5 @@
 //! Port of `src/MusicalScore/Graphical/GraphicalStaffEntry.ts` (OSMD 1.9.7) together with the
-//! fields of `VexFlow/VexFlowStaffEntry.ts` (one concrete type).
-//!
-//! `VexFlowStaffEntry`'s methods (`calculateXPosition`, `setMaxAccidentals`,
-//! `setModifierXOffsets`) are `PHASE B` hooks.
+//! fields and methods of `VexFlow/VexFlowStaffEntry.ts` (one concrete type).
 
 use crate::common::data_objects::Fraction;
 use crate::musical_score::graphical::abstract_graphical_instruction::AbstractGraphicalInstruction;
@@ -36,9 +33,12 @@ pub struct GraphicalStaffEntry {
     pub vf: VexFlowStaffEntryPart,
 }
 
-/// VexFlow part: filled in phase B (`vfClefBefore: VF.ClefNote`).
+/// The `VexFlowStaffEntry` field.
 #[derive(Clone, Debug, Default)]
-pub struct VexFlowStaffEntryPart {}
+pub struct VexFlowStaffEntryPart {
+    /// `vfClefBefore`: the in-measure clef change before this entry, as a VF.ClefNote.
+    pub vf_clef_before: Option<pauta_engrave::vf::NoteId>,
+}
 
 impl GraphicalStaffEntry {
     /// `new VexFlowStaffEntry(measure, sourceStaffEntry, staffEntryParent)`.
@@ -361,25 +361,142 @@ impl GraphicalStaffEntry {
     }
 
     /// `VexFlowStaffEntry.calculateXPosition`.
-    pub fn calculate_x_position(_g: &mut GraphicalMusicSheet, _this: GraphicalStaffEntryIx) {
-        // PHASE B: VexFlowStaffEntry.calculateXPosition (x from the VexFlow tickables after formatting)
+    /// Sets the staff entry (and voice entry) x positions from the formatted VexFlow notes.
+    pub fn calculate_x_position(g: &mut GraphicalMusicSheet, this: GraphicalStaffEntryIx) {
+        use crate::musical_score::graphical::graphical_voice_entry::GraphicalVoiceEntry;
+        use crate::musical_score::graphical::vex_flow::vex_flow_converter::UNIT_IN_PIXELS;
+        let measure = g[this].parent_measure;
+        let stave = g[measure].vf.stave.expect("VexFlowStaffEntry.calculateXPosition: measure without stave");
+        let mut last_border_left = 0.0;
+        for gve in g[this].graphical_voice_entries.clone() {
+            let Some(vf_note) = g[gve].vf.vf_stave_note else { continue };
+            pauta_engrave::note::Note::set_stave(&mut g.vf, vf_note, stave);
+            if !g.vf[vf_note].pre_formatted {
+                continue;
+            }
+            GraphicalVoiceEntry::apply_borders_from_vexflow(g, gve);
+            let first_source = g[g[gve].notes[0]].source_note;
+            let mut is_secondary_whole_rest = false;
+            let mut bbox_to_adjust = g[this].position_and_shape;
+            if g.sheet.note(first_source).is_whole_rest(&g.sheet) && !Self::has_only_rests(g, this) {
+                is_secondary_whole_rest = true;
+                bbox_to_adjust = g[gve].position_and_shape;
+            }
+            let staff = g[measure].parent_staff.expect("measure without staff");
+            if g.sheet.staff(staff).is_tab {
+                let note = &g.vf[vf_note];
+                let x = (note.get_absolute_x(&g.vf) + note.get_glyph_width()) / UNIT_IN_PIXELS;
+                g.boxes[bbox_to_adjust].set_relative_x(x);
+            } else {
+                let bb = g.vf[vf_note]
+                    .get_bounding_box(&g.vf)
+                    .expect("VexFlowStaffEntry.calculateXPosition: getBoundingBox() is null");
+                let mut x = bb.x / UNIT_IN_PIXELS;
+                if is_secondary_whole_rest {
+                    x -= g.vf[stave].get_note_start_x() / UNIT_IN_PIXELS;
+                    x -= 1.3;
+                }
+                g.boxes[bbox_to_adjust].set_relative_x(x);
+            }
+            let source = g.sheet.note(first_source);
+            let source_measure = g[measure].parent_source_measure.expect("measure without source measure");
+            let active = g.sheet.source_measures[source_measure.ix()]
+                .active_time_signature
+                .expect("measure without ActiveTimeSignature");
+            if source.is_rest() && source.length.real_value() == active.real_value() {
+                let x = g.boxes[bbox_to_adjust].relative_position().x + g.sheet.rules.whole_rest_x_shift_vexflow - 0.1;
+                g.boxes[bbox_to_adjust].set_relative_x(x);
+                let gve_box = g[gve].position_and_shape;
+                let b = &mut g.boxes[gve_box];
+                b.set_border_left(-0.7);
+                b.set_border_right(0.7);
+            }
+            let border_left = g.boxes[g[gve].position_and_shape].border_left();
+            if border_left < last_border_left {
+                last_border_left = border_left;
+            }
+        }
+        let bb = g[this].position_and_shape;
+        let x = g.boxes[bb].relative_position().x - last_border_left;
+        g.boxes[bb].set_relative_x(x);
+        g.boxes.calculate_bounding_box(bb, None);
     }
 
     /// `VexFlowStaffEntry.setMaxAccidentals`.
     pub fn set_max_accidentals(g: &mut GraphicalMusicSheet, this: GraphicalStaffEntryIx) -> f64 {
-        // PHASE B: VexFlowStaffEntry.setMaxAccidentals (counts the accidentals of the vfStaveNotes)
+        use crate::common::data_objects::AccidentalEnum;
+        let has_accidental = g[this]
+            .graphical_voice_entries
+            .iter()
+            .any(|&gve| g[gve].notes.iter().any(|&n| g[n].drawn_accidental != AccidentalEnum::None));
+        g[this].max_accidentals = if has_accidental { 1.0 } else { 0.0 };
         g[this].max_accidentals
     }
 
     /// `VexFlowStaffEntry.setModifierXOffsets`.
-    pub fn set_modifier_x_offsets(_g: &mut GraphicalMusicSheet, _this: GraphicalStaffEntryIx) {
-        // PHASE B: VexFlowStaffEntry.setModifierXOffsets (VexFlow modifier contexts)
+    /// x offsets for fingerings and string numbers of a chord, so close ones don't overlap. Grace
+    /// voice entries are handled one by one, the other notes together.
+    pub fn set_modifier_x_offsets(g: &mut GraphicalMusicSheet, this: GraphicalStaffEntryIx) {
+        let mut non_grace_notes = Vec::new();
+        for gve in g[this].graphical_voice_entries.clone() {
+            if g.sheet.voice_entry(g[gve].parent_voice_entry).is_grace {
+                let notes = g[gve].notes.clone();
+                Self::apply_modifier_offsets(g, &notes);
+            } else {
+                non_grace_notes.extend(g[gve].notes.iter().copied());
+            }
+        }
+        Self::apply_modifier_offsets(g, &non_grace_notes);
+    }
+
+    fn apply_modifier_offsets(g: &mut GraphicalMusicSheet, notes: &[GraphicalNoteIx]) {
+        if notes.is_empty() {
+            return;
+        }
+        // `staffLine` undefined: NaN in the differences, no collision
+        let staff_lines: Vec<f64> = notes.iter().map(|&n| g[n].staff_line.unwrap_or(f64::NAN)).collect();
+        let fingering_offsets = Self::calculate_modifier_x_offsets(&staff_lines, 0.5);
+        let string_number_offsets = Self::calculate_modifier_x_offsets(&staff_lines, 1.0);
+        for (i, &note) in notes.iter().enumerate() {
+            g[note].base_fingering_x_offset = Some(fingering_offsets[i]);
+            g[note].base_string_number_x_offset = Some(string_number_offsets[i]);
+        }
+    }
+
+    pub(crate) fn calculate_modifier_x_offsets(staff_lines: &[f64], collision_distance: f64) -> Vec<f64> {
+        let mut offsets: Vec<f64> = Vec::new();
+        for i in 0..staff_lines.len() {
+            let mut offset = 0.0;
+            let mut collision_found = true;
+            while collision_found {
+                // `offsets[i]` is undefined in the first comparison (j = i)
+                for j in (0..=i).rev() {
+                    let line_diff = (staff_lines[i] - staff_lines[j]).abs();
+                    if line_diff <= collision_distance && offsets.get(j) == Some(&offset) {
+                        offset += 1.0;
+                        collision_found = true;
+                        break;
+                    }
+                    collision_found = false;
+                }
+            }
+            offsets.push(offset);
+        }
+        offsets
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn modifier_x_offsets_step_aside_for_close_lines() {
+        // the undefined offsets[i] never matches, so the first note keeps 0
+        assert_eq!(GraphicalStaffEntry::calculate_modifier_x_offsets(&[0.0, 0.5, 3.0], 0.5), vec![0.0, 1.0, 0.0]);
+        assert_eq!(GraphicalStaffEntry::calculate_modifier_x_offsets(&[0.0, 0.5, 1.0], 1.0), vec![0.0, 1.0, 2.0]);
+        assert_eq!(GraphicalStaffEntry::calculate_modifier_x_offsets(&[0.0, f64::NAN], 1.0), vec![0.0, 0.0]);
+    }
     use crate::common::data_objects::PointF2D;
     use crate::musical_score::graphical::graphical_measure::{GraphicalMeasure, MeasureKind};
     use crate::musical_score::graphical::graphical_music_sheet::test_support::empty_graphical_sheet;

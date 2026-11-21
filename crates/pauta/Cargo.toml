@@ -7,10 +7,22 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+pauta-engrave = { path = "../pauta-engrave", features = ["raster"] }
 indexmap = "2"
 regex = "1"
 roxmltree = "0.20"
+skrifa = "=0.48.0"
+tiny-skia = "0.11"
+ttf-parser = "0.25"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 serde_json = "1"
+
+[features]
+# Debug raster backend of pauta-engrave (examples/render_page.rs).
+raster = ["pauta-engrave/raster"]
+
+[[example]]
+name = "render_page"
+required-features = ["raster"]

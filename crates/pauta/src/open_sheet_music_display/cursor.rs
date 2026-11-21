@@ -537,7 +537,7 @@ fn js_unsigned_long(x: f64) -> u32 {
 /// V8's `Array.prototype.sort` for fewer than 64 elements (one run of its TimSort: the initial
 /// run, reversed if strictly descending, then binary insertion). Reproduces the order an
 /// inconsistent comparator (one that never returns 0) produces.
-fn v8_sort_small<T: Copy>(a: &mut [T], mut compare: impl FnMut(&T, &T) -> f64) {
+pub(crate) fn v8_sort_small<T: Copy>(a: &mut [T], mut compare: impl FnMut(&T, &T) -> f64) {
     let high = a.len();
     if high < 2 {
         return;

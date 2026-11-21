@@ -1,8 +1,8 @@
 //! Port of `src/MusicalScore/Graphical/SkyBottomLineBatchCalculator.ts` (OSMD 1.9.7).
 //!
 //! OSMD groups the staff lines by their `EngravingRules` object; all staff lines of one
-//! graphical sheet share `g.sheet.rules`, so there is at most one batch. Only the Plain backend
-//! exists here: a WebGL preference takes OSMD's fallback path (WebGL backend creation failing).
+//! graphical sheet share `g.sheet.rules`, so there is at most one batch. WebGL is taken as
+//! available, as in Chrome.
 
 use crate::musical_score::graphical::graphical_music_sheet::GraphicalMusicSheet;
 use crate::musical_score::graphical::ix::{GraphicalMeasureIx, StaffLineIx};
@@ -32,7 +32,7 @@ impl SkyBottomLineBatchCalculator {
     pub fn new(
         g: &GraphicalMusicSheet,
         staff_lines: &[StaffLineIx],
-        _preferred_backend: SkyBottomLineBatchCalculatorBackendType,
+        preferred_backend: SkyBottomLineBatchCalculatorBackendType,
         new_canvas: &mut dyn FnMut() -> Box<dyn SkyBottomLineCanvas>,
     ) -> SkyBottomLineBatchCalculator {
         let entries: Vec<BatchEntry> = staff_lines
@@ -42,8 +42,19 @@ impl SkyBottomLineBatchCalculator {
         let mut batches = Vec::new();
         if !entries.is_empty() {
             let measures: Vec<GraphicalMeasureIx> = entries.iter().flat_map(|e| e.measures.iter().copied()).collect();
-            let mut backend = SkyBottomLineBatchCalculatorBackend::new(g, measures, new_canvas());
-            backend.initialize();
+            let mut backend = if preferred_backend == SkyBottomLineBatchCalculatorBackendType::Plain {
+                let mut backend = SkyBottomLineBatchCalculatorBackend::new(g, measures, new_canvas(), false);
+                backend.initialize();
+                backend
+            } else {
+                let mut backend = SkyBottomLineBatchCalculatorBackend::new(g, measures.clone(), new_canvas(), true);
+                // "Couldn't create WebGLBackend for Skyline. Using fallback."
+                if backend.try_initialize().is_err() {
+                    backend = SkyBottomLineBatchCalculatorBackend::new(g, measures, new_canvas(), false);
+                    backend.initialize();
+                }
+                backend
+            };
             // OSMD initializes the backend a second time
             backend.initialize();
             batches.push(Batch { backend, entries });

@@ -54,9 +54,8 @@ impl GraphicalInstantaneousDynamicExpression {
             panic!("not a GraphicalInstantaneousDynamicExpression");
         };
         let dynamic = g.sheet.instantaneous_dynamic_expression(i.instantaneous_dynamic_expression).dynamic_enum;
-        // `DynamicEnum[undefined]` is undefined and the label's `text.trim()` throws in OSMD
-        let dynamic = dynamic.expect("VexFlowInstantaneousDynamicExpression: unknown dynamic");
-        dynamic_enum_name(dynamic).to_string()
+        // `DynamicEnum[undefined]` is undefined: `new Label(undefined)` takes the default text ""
+        dynamic.map_or_else(String::new, |d| dynamic_enum_name(d).to_string())
     }
 
     /// `Err` where `updateInRange` throws in OSMD (an inverted range).

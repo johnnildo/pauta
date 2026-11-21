@@ -157,6 +157,7 @@ impl Modifier {
     pub fn get_width(&self) -> f64 {
         match &self.kind {
             ModifierKind::Accidental(a) => a.get_width(),
+            ModifierKind::Articulation(a) if a.width_override.is_some() => a.width_override.unwrap_or(self.width),
             _ => self.width,
         }
     }

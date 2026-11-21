@@ -1,19 +1,21 @@
 //! Port of `src/MusicalScore/Graphical/GraphicalNote.ts` (OSMD 1.9.7) together with the
-//! non-VexFlow parts of `VexFlow/VexFlowGraphicalNote.ts` (one concrete type).
+//! `VexFlow/VexFlowGraphicalNote.ts` (one concrete type).
 //!
-//! Left out: `getLyricsSVGs` and the other SVG accessors (no DOM). `setColor`/`setVisible`,
-//! `setIndex` and `notehead` work on VexFlow objects and are `PHASE B` hooks. OSMD's static
+//! Left out: `getLyricsSVGs` and the other SVG accessors, and what `setColor`/`setVisible` do
+//! to them (no DOM; both are no-ops). OSMD's static
 //! `MusicSheetCalculator.transposeCalculator` (a plugin, unset by default) is an argument.
 
 use crate::common::data_objects::{AccidentalEnum, Fraction, Pitch};
 use crate::musical_score::graphical::graphical_music_sheet::GraphicalMusicSheet;
 use crate::musical_score::graphical::graphical_object::GraphicalObjectRef;
 use crate::musical_score::graphical::ix::*;
+use crate::musical_score::graphical::vex_flow::vex_flow_converter::{self, VfPitch};
 use crate::musical_score::interfaces::ITransposeCalculator;
 use crate::musical_score::ix::NoteIx;
 use crate::musical_score::voice_data::expressions::{OctaveEnum, OctaveShift};
 use crate::musical_score::voice_data::instructions::clef_instruction::ClefInstruction;
 use crate::musical_score::voice_data::instructions::key_instruction::KeyInstruction;
+use pauta_engrave::vf::NoteId;
 
 #[derive(Clone, Debug)]
 pub struct GraphicalNote {
@@ -35,10 +37,15 @@ pub struct GraphicalNote {
     pub vf: VexFlowGraphicalNotePart,
 }
 
-/// VexFlow part: filled in phase B (`vfpitch: [string, string, ClefInstruction]`,
-/// `vfnote: [VF.StemmableNote, number]`, `vfnoteIndex`).
+/// The `VexFlowGraphicalNote` fields that refer to VexFlow.
 #[derive(Clone, Debug, Default)]
-pub struct VexFlowGraphicalNotePart {}
+pub struct VexFlowGraphicalNotePart {
+    /// The pitch as `VexFlowConverter.pitch` gives it; undefined for notes without pitch.
+    pub vfpitch: Option<VfPitch>,
+    /// The VexFlow StaveNote (or TabNote) this note is a key of, and the key index.
+    pub vfnote: Option<(NoteId, usize)>,
+    pub vfnote_index: Option<usize>,
+}
 
 impl GraphicalNote {
     /// `new VexFlowGraphicalNote(note, parent, activeClef, octaveShift, rules, graphicalNoteLength)`
@@ -78,8 +85,17 @@ impl GraphicalNote {
         rules.note_to_graphical_note_map.insert(id, ix.ix());
         rules.note_to_graphical_note_map_object_count += 1;
         g.sheet.note_mut(note).note_to_graphical_note_object_id = Some(id);
-        // PHASE B: VexFlowGraphicalNote constructor: vfpitch = VexFlowConverter.pitch(drawPitch,
-        // isRest, clef, notehead) with vfpitch[1] = undefined, when the note has a pitch.
+        let source = g.sheet.note(note);
+        if let Some(p) = source.pitch.clone() {
+            let is_rest = source.is_rest();
+            let notehead = source.notehead.clone();
+            let draw_pitch =
+                if is_rest { Some(p) } else { OctaveShift::get_pitch_from_octave_shift(Some(&p), octave_shift) };
+            let draw_pitch = draw_pitch.expect("VexFlowGraphicalNote: drawPitch of a pitch");
+            let mut vfpitch = vex_flow_converter::pitch(&draw_pitch, is_rest, &g[ix].clef, notehead.as_ref(), None);
+            vfpitch.accidental = None;
+            g[ix].vf.vfpitch = Some(vfpitch);
+        }
         ix
     }
 
@@ -126,8 +142,15 @@ impl GraphicalNote {
             (Some(calc), Some(p)) => Some(calc.transpose_pitch(p, key_instruction, half_tones)),
             _ => pitch,
         };
-        // PHASE B: vfpitch = VexFlowConverter.pitch(drawPitch, isRest, clef, notehead), vfpitch[1] = undefined
-        OctaveShift::get_pitch_from_octave_shift(transposed_pitch.as_ref(), g[this].octave_shift)
+        let draw_pitch = OctaveShift::get_pitch_from_octave_shift(transposed_pitch.as_ref(), g[this].octave_shift);
+        // `VexFlowConverter.pitch(undefined, ...)` throws: notes without pitch crash OSMD here
+        let dp = draw_pitch.as_ref().expect("VexFlowGraphicalNote.Transpose: note without pitch");
+        let source = g.sheet.note(g[this].source_note);
+        let (is_rest, notehead) = (source.is_rest(), source.notehead.clone());
+        let mut vfpitch = vex_flow_converter::pitch(dp, is_rest, &g[this].clef, notehead.as_ref(), None);
+        vfpitch.accidental = None;
+        g[this].vf.vfpitch = Some(vfpitch);
+        draw_pitch
     }
 
     /// The pitch as drawn: undoes the octave bracket.
@@ -138,30 +161,48 @@ impl GraphicalNote {
     /// `VexFlowGraphicalNote.setAccidental` (via the factory's `addGraphicalAccidental`).
     pub fn set_accidental(g: &mut GraphicalMusicSheet, this: GraphicalNoteIx, pitch: &Pitch) {
         let draw_pitch = g[this].draw_pitch(pitch).expect("drawPitch of a pitch");
-        // PHASE B: vfpitch = VexFlowConverter.pitch(drawPitch, isRest, clef, notehead) (with the accidental)
+        let source = g.sheet.note(g[this].source_note);
+        let (is_rest, notehead) = (source.is_rest(), source.notehead.clone());
+        let vfpitch = vex_flow_converter::pitch(&draw_pitch, is_rest, &g[this].clef, notehead.as_ref(), None);
+        g[this].vf.vfpitch = Some(vfpitch);
         g[this].drawn_accidental = draw_pitch.accidental();
     }
 
     /// `VexFlowGraphicalNote.setIndex`.
-    pub fn set_index(_g: &mut GraphicalMusicSheet, _this: GraphicalNoteIx, _index: usize) {
-        // PHASE B: VexFlowGraphicalNote.setIndex (vfnote = [note, index], vfnoteIndex = index)
+    pub fn set_index(g: &mut GraphicalMusicSheet, this: GraphicalNoteIx, note: NoteId, index: usize) {
+        g[this].vf.vfnote = Some((note, index));
+        g[this].vf.vfnote_index = Some(index);
     }
 
     /// `VexFlowGraphicalNote.notehead().line`: the VexFlow line of the note head.
-    pub fn notehead_line(_g: &GraphicalMusicSheet, _this: GraphicalNoteIx) -> f64 {
-        // PHASE B: VexFlowGraphicalNote.notehead (vfnote[0].note_heads[vfnoteIndex], else { line: 0 })
+    pub fn notehead_line(g: &GraphicalMusicSheet, this: GraphicalNoteIx) -> f64 {
+        let (vfnote, _) = g[this].vf.vfnote.expect("VexFlowGraphicalNote.notehead: no vfnote");
+        if let (Some(sn), Some(i)) = (g.vf[vfnote].stave_note(), g[this].vf.vfnote_index)
+            && let Some(head) = sn.note_heads.get(i)
+        {
+            return pauta_engrave::notehead::NoteHead::head(head).line;
+        }
         0.0
     }
 
-    /// `setColor`: SVG recolouring after rendering.
-    pub fn set_color(_g: &mut GraphicalMusicSheet, _this: GraphicalNoteIx, _color: &str) {
-        // PHASE B: VexFlowGraphicalNote.setColor (ColoringOptions)
+    /// `getSVGId`: the id of the VexFlow note (`undefined` without one, e.g. in multi-rest
+    /// measures).
+    pub fn get_svg_id(g: &GraphicalMusicSheet, this: GraphicalNoteIx) -> Option<String> {
+        let (vfnote, _) = g[this].vf.vfnote?;
+        g.vf[vfnote].element.get_attribute("id").map(str::to_string)
     }
 
-    /// `setVisible`: SVG visibility after rendering.
-    pub fn set_visible(_g: &mut GraphicalMusicSheet, _this: GraphicalNoteIx, _visible: bool) {
-        // PHASE B: VexFlowGraphicalNote.setVisible (VisibilityOptions)
+    /// `Clef()`.
+    pub fn clef(&self) -> &ClefInstruction {
+        &self.clef
     }
+
+    /// `setColor`: recolours the note's elements in the rendered SVG DOM. There is no DOM
+    /// here; the app colours by note id instead (PORT-PLAN "Interaction is first-class").
+    pub fn set_color(_g: &mut GraphicalMusicSheet, _this: GraphicalNoteIx, _color: &str) {}
+
+    /// `setVisible`: toggles the SVG `visibility` attribute of the rendered elements (no DOM).
+    pub fn set_visible(_g: &mut GraphicalMusicSheet, _this: GraphicalNoteIx, _visible: bool) {}
 }
 
 #[cfg(test)]

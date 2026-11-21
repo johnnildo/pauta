@@ -102,6 +102,28 @@ fails the test unless its file name is listed here in backticks.
 
 None: all 259 samples run through (19-Nov-2026).
 
+## Known layout mismatches
+
+`tests/layout_parity.rs` compares the port's layout with OSMD's: boxes (pages, systems, staff
+lines, measures, staff entries, notes; 1e-3 units) and per-page drawing-call streams (strings
+and order exact, numbers within 1e-2 px). Fixtures: `tests/golden/<fixture>.json` and
+`tests/golden/calls/<fixture>.musicxml.json`. Samples (gitignored, ~2 min each set with 8
+parallel Chromes):
+
+    ls ~/repos/reference/osmd-1.9.7/test/data/*.{xml,musicxml,mxl} | xargs -n 6 -P 8 \
+      node tools/golden/dump.mjs --layout --out tests/golden/samples-full
+    ls ~/repos/reference/osmd-1.9.7/test/data/*.{xml,musicxml,mxl} | xargs -n 6 -P 8 \
+      node tools/golden/dump.mjs --calls --out tests/golden/samples-calls
+
+`cargo test -p pauta --release --test layout_parity` runs them (the samples test is skipped
+when the sample goldens are absent; about 70 s in a debug build) and prints per score the first
+difference. A
+sample that differs fails unless its file name is listed here in backticks, with the first
+difference and its cause. Page pairs for the eye: `tools/golden/compare-pages.sh` (OSMD in
+Chrome next to the raster backend, in `~/tmp/pauta-m3-compare/`).
+
+None: all 259 samples match on boxes and on every page's call stream (21-Nov-2026).
+
 ## Graphical layer (M3)
 
 Phase A (19-Nov-2026, branch `m3-layout`) ported `src/MusicalScore/Graphical/` without
@@ -133,7 +155,7 @@ Phase A (19-Nov-2026, branch `m3-layout`) ported `src/MusicalScore/Graphical/` w
 
 ### Phase B to-do
 
-Every hook is marked `PHASE B` in the source (`grep -rn "PHASE B" crates/pauta/src`); by area:
+Done 21-Nov-2026: no `PHASE B` marker is left. The list below is what phase B covered.
 
 - **Wiring:** replace the placeholder `vf` parts with pauta-engrave types (stave, StaveNote,
   ghost notes, ClefNote, beams/tuplets per voice, StaveTie, Curve, TextBracket, PedalMarking,
@@ -239,8 +261,8 @@ Chrome and writes `tests/golden/vexflow/<case>.json` (committed). Text calibrati
 | M0 | Golden-dump harness (headless Chrome, original OSMD) | Dumps for the 4 fixtures checked in. **Done 18-Nov-2026** |
 | M1 | Model + MusicXML reader + iterator: `Common/DataObjects`, `VoiceData`, `MusicSheet`, `ScoreIO`, `MusicParts` | Cursor-walk dump equals OSMD's on the fixtures. This alone feeds piano-practice's `getNotesAtCursor` |
 | M2 | VexFlow core: render context, glyphs, stave, clef, key/time signature, stave note, accidental, formatter | Single-measure geometry matches. **Done 19-Nov-2026** (406 call-stream goldens) |
-| M3 | OSMD layout: `EngravingRules`, `MusicSheetCalculator` (+VexFlow), `MusicSystemBuilder`, `SkyBottomLineCalculator`, `BoundingBox`, drawer | System breaks and notehead positions match on the fixtures |
-| M4 | Breadth: beams, ties, slurs, tuplets, ornaments, grace notes, expressions | Matches across a growing slice of `test/data` |
+| M3 | OSMD layout: `EngravingRules`, `MusicSheetCalculator` (+VexFlow), `MusicSystemBuilder`, `SkyBottomLineCalculator`, `BoundingBox`, drawer | System breaks and notehead positions match on the fixtures. **Done 21-Nov-2026**: boxes and page call streams match on the 4 fixtures |
+| M4 | Breadth: beams, ties, slurs, tuplets, ornaments, grace notes, expressions | Matches across a growing slice of `test/data`. **Done 21-Nov-2026**: all 259 samples match (boxes and call streams) |
 | M5 | Cursor + interaction API (note ids, bounding boxes, colours) | piano-practice's `ScoreAdapter` can be implemented on it |
 | M6 | Slint `RenderContext` + app shell | A fixture renders in a window |
 
@@ -267,6 +289,20 @@ Chrome and writes `tests/golden/vexflow/<case>.json` (committed). Text calibrati
   side of `OpenSheetMusicDisplay.render`/`updateGraphic`/`setOptions` and `Cursor`. 239 tests;
   load + render runs through on the fixtures and all 259 samples (stand-in widths/skylines).
   `dump.mjs --layout` for intermediate layout goldens.
+- 21-Nov-2026: the skyline canvas covers the pixels Chrome 158's canvas covers: `crates/pauta/src/skia`
+  ports Skia's analytic anti-aliasing (edges, edge builder and clipper, AntiFillRect); text is drawn
+  as skrifa's light-autohinted glyph masks (skrifa =0.48.0, Chrome's version); the WebGL skyline
+  batch backend runs its shader on the CPU. Staff-line sky/bottom arrays equal OSMD's in 251 of
+  259 samples. The rest: x layout (Mozart_Clarinet_Quintet_Excerpt,
+  test_end_measure_clefs_staffentry_bbox), expression label widths (Beethoven_AnDieFerneGeliebte
+  and its two variants, MuzioClementi_SonatinaOpus36No3_Part2), a glyph x position in a string
+  number (Brahms_violin_concerto, probably the advance width), a curved 1.5 px stroke whose outline comes from tiny-skia's older
+  SkStroke port (test_tab_x-alignment_triplet_plus_bend).
+- 21-Nov-2026: text widths. Canvas text (OSMD label widths, the skyline canvas) is shaped word by
+  word as Blink's CachingWordShaper does, so kerning pairs with a space do not apply; CJK falls
+  back to Noto Sans CJK; SVG text is measured at the page's screen scale (a fractional page height
+  scales by slightly under 1, which lowers the effective font size by 0.01 px). Samples: boxes
+  259/259, calls 258/259; the rest is Dichterliebe01 (a tie y, not text).
 
 - 18-Nov-2026: pauta-engrave foundation: tables, music, element, glyph, bounding boxes, the `Vf`
   arena with stubs for the whole scope, the stave side (stave, barline, clef, key and time
@@ -302,6 +338,20 @@ Chrome and writes `tests/golden/vexflow/<case>.json` (committed). Text calibrati
   Chrome's VexFlow match call for call (strings and call order exact, numbers within 1e-2).
   Goldens are committed (28 MB of JSON, 5 MB compressed). PNG pairs (Chrome vs the raster
   backend): `tools/golden/compare-png.sh <case>...` → `~/tmp/pauta-m2-compare/`.
+
+- 21-Nov-2026: M3 phase B done (branch `m3-layout`). Ported `MusicalScore/Graphical/VexFlow/`
+  into the phase-A types (VexFlowConverter, VexFlowMeasure with its tab and multi-rest
+  variants, VexFlowMusicSheetCalculator, VexFlowMusicSheetDrawer, the SVG/canvas backends,
+  VexFlowMusicSystem, brackets, AlignmentManager, VexFlowSlur, octave shifts, pedals, the
+  staffline note calculator, the text measurer; the WebGL skyline batch backend with its shader
+  on the CPU, since Chrome switches to it from 80 measures). Sky/bottom lines are sampled from
+  measures drawn on a canvas whose rasteriser is a port of Skia m158's analytic AA scan
+  converter plus Fontations glyph masks (`crates/pauta/src/skia`, `skrifa` pinned to Chrome
+  158's version). Canvas text is shaped word by word as Blink does; SVG text is measured at the
+  page's screen scale. Golden tooling: shared `tools/golden/recorder.mjs`, `dump.mjs --calls`,
+  fixture call goldens in `tests/golden/calls/`, `tests/layout_parity.rs`, page pairs via
+  `tools/golden/compare-pages.sh`. Parity: 4/4 fixtures and 259/259 samples match on boxes and
+  page call streams.
 
 ## Known engrave mismatches
 

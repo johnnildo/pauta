@@ -54,6 +54,7 @@ pub mod system_line_position;
 pub mod system_lines_enum;
 pub mod vertical_graphical_staff_entry_container;
 pub mod vex_flow;
+pub mod web_gl_sky_bottom_line_batch_calculator_backend;
 
 pub use engraving_rules::EngravingRules;
 pub use graphical_music_sheet::GraphicalMusicSheet;

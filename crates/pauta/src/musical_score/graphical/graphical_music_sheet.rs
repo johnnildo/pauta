@@ -114,6 +114,12 @@ pub struct GraphicalMusicSheet {
     /// OSMD's static `MusicSheetCalculator.TextMeasurer`.
     pub text_measurer: Box<dyn ITextMeasurer>,
     pub boxes: BoundingBoxArena,
+    /// The VexFlow objects of this layout (staves, notes, beams, ...); the `vf` parts of the
+    /// graphical objects hold ids into it.
+    pub vf: pauta_engrave::vf::Vf,
+    /// OSMD's static `MusicSheetCalculator.stafflineNoteCalculator`.
+    pub staffline_note_calculator:
+        crate::musical_score::graphical::vex_flow::vexflow_staffline_note_calculator::VexflowStafflineNoteCalculator,
 
     // arenas (creation order; see the ordered lists below for OSMD's arrays)
     pub pages: Vec<GraphicalMusicPage>,
@@ -172,6 +178,8 @@ impl GraphicalMusicSheet {
             sheet,
             text_measurer,
             boxes: BoundingBoxArena::new(),
+            vf: pauta_engrave::vf::Vf::new(),
+            staffline_note_calculator: Default::default(),
             pages: Vec::new(),
             systems: Vec::new(),
             staff_lines: Vec::new(),
@@ -1156,7 +1164,10 @@ pub(crate) mod test_support {
         use crate::musical_score::score_io::music_sheet_reader::MusicSheetReader;
         use crate::musical_score::score_io::music_symbol_modules::tempos_calculator::TemposCalculator;
         let root = IXmlElement::parse_document(xml.trim()).expect("test MusicXML parses");
-        let mut reader = MusicSheetReader::new(vec![Box::new(TemposCalculator)], crate::musical_score::graphical::EngravingRules::default());
+        let mut reader = MusicSheetReader::new(
+            vec![Box::new(TemposCalculator)],
+            crate::musical_score::graphical::EngravingRules::default(),
+        );
         let sheet = reader.create_music_sheet(&root, "Untitled Score").expect("test MusicXML loads");
         GraphicalMusicSheet::new(sheet, Box::new(HalfWidthTextMeasurer))
     }

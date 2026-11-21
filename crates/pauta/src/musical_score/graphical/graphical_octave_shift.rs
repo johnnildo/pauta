@@ -45,10 +45,13 @@ pub struct GraphicalOctaveShift {
     pub vf: VexFlowOctaveShiftPart,
 }
 
-/// VexFlow part: filled in phase B (`VexFlowOctaveShift.startNote`/`endNote`:
-/// `VF.StemmableNote`).
+/// `VexFlowOctaveShift.startNote`/`endNote`: the `vfStaveNote`s of the start and end voice
+/// entries.
 #[derive(Clone, Debug, Default)]
-pub struct VexFlowOctaveShiftPart {}
+pub struct VexFlowOctaveShiftPart {
+    pub start_note: Option<pauta_engrave::vf::NoteId>,
+    pub end_note: Option<pauta_engrave::vf::NoteId>,
+}
 
 impl GraphicalOctaveShift {
     /// `new VexFlowOctaveShift(octaveShift, parent)`.
@@ -108,6 +111,7 @@ impl GraphicalOctaveShift {
         for &gve in &g[staff_entry].graphical_voice_entries {
             if has_vf_stave_note(g, gve) {
                 g[this].start_voice_entry = Some(gve);
+                g[this].vf.start_note = g[gve].vf.vf_stave_note;
                 return true;
             }
         }
@@ -125,6 +129,7 @@ impl GraphicalOctaveShift {
         for gve in gves {
             if has_vf_stave_note(g, gve) {
                 g[this].end_voice_entry = Some(gve);
+                g[this].vf.end_note = g[gve].vf.vf_stave_note;
                 let end_measure = g[staff_entry].parent_measure;
                 g[this].end_measure = Some(end_measure);
                 let first_note = g[gve].notes[0];
@@ -140,16 +145,38 @@ impl GraphicalOctaveShift {
         false
     }
 
-    /// `getTextBracket`: builds the `VF.TextBracket`.
-    pub fn get_text_bracket(_g: &GraphicalMusicSheet, _this: GraphicalOctaveShiftIx) {
-        // PHASE B: VexFlowOctaveShift.getTextBracket (VF.TextBracket from start/end notes, the
-        // measure-end mock stop object, show_bracket = false when ending on another staff line)
+    /// `getTextBracket`: the `VF.TextBracket` from the start note to the end note, or to the end
+    /// of the end measure (OSMD's mock stop note). `None` without a start note, where VexFlow
+    /// would throw when drawing.
+    pub fn get_text_bracket(
+        g: &GraphicalMusicSheet,
+        this: GraphicalOctaveShiftIx,
+    ) -> Option<pauta_engrave::textbracket::TextBracket> {
+        use pauta_engrave::textbracket::{TextBracket, TextBracketPosition as VfPosition, TextBracketStop};
+        let shift = &g[this];
+        let start = shift.vf.start_note?;
+        let stop = if shift.graphical_end_at_measure_end {
+            let end_measure = shift.end_measure.expect("VexFlowOctaveShift: end at measure end without end measure");
+            let bb = &g.boxes[g[end_measure].position_and_shape];
+            TextBracketStop::Fixed { absolute_x: (bb.absolute_position().x + bb.size().width) * 10.0, glyph_width: 0.0 }
+        } else {
+            TextBracketStop::Note(shift.vf.end_note?)
+        };
+        // `position` undefined (OctaveEnum.NONE) is VexFlow's default, TOP
+        let position = match shift.position {
+            Some(TextBracketPosition::Bottom) => VfPosition::Bottom,
+            _ => VfPosition::Top,
+        };
+        let mut vf_bracket =
+            TextBracket::new(start, stop, shift.text.unwrap_or(""), shift.supscript.unwrap_or(""), position);
+        if shift.ends_on_different_staff_line {
+            vf_bracket.render_options.show_bracket = false;
+        }
+        Some(vf_bracket)
     }
 }
 
 /// `vve?.vfStaveNote`: whether the voice entry has a VexFlow note.
-pub(crate) fn has_vf_stave_note(_g: &GraphicalMusicSheet, _gve: GraphicalVoiceEntryIx) -> bool {
-    // PHASE B: VexFlowVoiceEntry.vfStaveNote is set by the VexFlow calculator; until then every
-    // voice entry counts as having one.
-    true
+pub(crate) fn has_vf_stave_note(g: &GraphicalMusicSheet, gve: GraphicalVoiceEntryIx) -> bool {
+    g[gve].vf.vf_stave_note.is_some()
 }

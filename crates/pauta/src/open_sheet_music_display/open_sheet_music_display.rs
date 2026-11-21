@@ -31,6 +31,8 @@ use crate::musical_score::graphical::engraving_rules::{EngravingRules, PageForma
 use crate::musical_score::graphical::graphical_music_sheet::GraphicalMusicSheet;
 use crate::musical_score::graphical::music_sheet_calculator::MusicSheetCalculator;
 use crate::musical_score::graphical::music_sheet_drawer::MusicSheetDrawer;
+use crate::musical_score::graphical::vex_flow::vex_flow_backend::{PageContext, VexFlowBackend};
+use crate::musical_score::graphical::vex_flow::vex_flow_text_measurer::VexFlowTextMeasurer;
 use crate::musical_score::interfaces::ITextMeasurer;
 use crate::musical_score::music_sheet::MusicSheet;
 use crate::musical_score::score_io::music_sheet_reader::MusicSheetReader;
@@ -38,9 +40,6 @@ use crate::musical_score::score_io::music_symbol_modules::tempos_calculator::Tem
 use crate::musical_score::voice_data::expressions::AbstractExpression;
 use crate::open_sheet_music_display::cursor::Cursor;
 use crate::open_sheet_music_display::osmd_options::{CursorOptions, CursorType, IOSMDOptions, OSMDOptions};
-
-use crate::common::enums::FontStyles;
-use crate::common::enums::Fonts;
 
 /// What `load` accepts: a string, or raw file bytes (OSMD's `Blob`).
 #[derive(Clone, Copy, Debug)]
@@ -54,35 +53,6 @@ pub enum LoadContent<'a> {
 pub struct PageBackendSize {
     pub width: f64,
     pub height: f64,
-}
-
-/// Stands in for `VexFlowTextMeasurer` until phase B: every text is 0 wide.
-// PHASE B: VexFlowTextMeasurer (pauta-engrave's TextMeasurer) as the default measurer.
-pub struct PendingTextMeasurer;
-
-impl ITextMeasurer for PendingTextMeasurer {
-    fn font_size(&self) -> f64 {
-        20.0
-    }
-
-    fn font_size_standard(&self) -> f64 {
-        20.0
-    }
-
-    fn compute_text_width_to_height_ratio(
-        &self,
-        _text: &str,
-        _font: Option<Fonts>,
-        _style: Option<FontStyles>,
-        _font_family: Option<&str>,
-        _font_size: Option<f64>,
-    ) -> f64 {
-        0.0
-    }
-
-    fn set_font_size(&mut self, font_size: f64) -> f64 {
-        font_size
-    }
 }
 
 pub struct OpenSheetMusicDisplay {
@@ -113,6 +83,13 @@ pub struct OpenSheetMusicDisplay {
     pub container_width: f64,
     /// The page backends' sizes from the last `render()`.
     pub page_backend_sizes: Vec<PageBackendSize>,
+    /// Creates the render context of each page's backend (OSMD's `VF.Renderer` on a new SVG
+    /// element), given the page number. Default: a `RecordingContext`.
+    pub page_context_factory: Box<dyn Fn(f64) -> Box<dyn PageContext>>,
+}
+
+fn recording_page_context(_page_number: f64) -> Box<dyn PageContext> {
+    Box::new(pauta_engrave::recording_context::RecordingContext::new())
 }
 
 impl Default for OpenSheetMusicDisplay {
@@ -126,10 +103,9 @@ fn identity_xml(xml: &str) -> String {
 }
 
 impl OpenSheetMusicDisplay {
-    /// `new OpenSheetMusicDisplay(container)` with the standard options and the placeholder
-    /// text measurer.
+    /// `new OpenSheetMusicDisplay(container)` with the standard options.
     pub fn new() -> Self {
-        Self::with_text_measurer(Box::new(PendingTextMeasurer))
+        Self::with_text_measurer(Box::new(VexFlowTextMeasurer::new(&EngravingRules::default())))
     }
 
     pub fn with_text_measurer(text_measurer: Box<dyn ITextMeasurer>) -> Self {
@@ -158,6 +134,7 @@ impl OpenSheetMusicDisplay {
             cursors: vec![Cursor::new()],
             zoom: 1.0,
             zoom_updated: false,
+            page_context_factory: Box::new(recording_page_context),
             need_backend_update: false,
             draw_bounding_box: None,
             draw_sky_line: false,
@@ -305,9 +282,10 @@ impl OpenSheetMusicDisplay {
     }
 
     fn update_graphic_with(&mut self, sheet: MusicSheet) {
-        let text_measurer = self.text_measurer.take().unwrap_or_else(|| Box::new(PendingTextMeasurer));
-        // `new VexFlowMusicSheetCalculator(rules)`, `new GraphicalMusicSheet(sheet, calc)`
-        // PHASE B: VexFlowMusicSheetCalculator's constructor sets MusicSheetCalculator.TextMeasurer
+        // `new VexFlowMusicSheetCalculator(rules)` sets `MusicSheetCalculator.TextMeasurer` to a
+        // new VexFlowTextMeasurer; a measurer the caller set is kept instead
+        let text_measurer: Box<dyn ITextMeasurer> =
+            self.text_measurer.take().unwrap_or_else(|| Box::new(VexFlowTextMeasurer::new(&sheet.rules)));
         let mut calculator = MusicSheetCalculator::default();
         let mut g = GraphicalMusicSheet::new(sheet, text_measurer);
         calculator.initialize(&mut g);
@@ -328,7 +306,9 @@ impl OpenSheetMusicDisplay {
         let Some(g) = self.graphic.as_mut() else {
             return Err("OSMD: load() needs to be called before render()".to_string());
         };
-        // PHASE B: this.drawer?.clear()
+        if let Some(drawer) = self.drawer.as_mut() {
+            drawer.clear(g);
+        }
         let rules = &mut g.sheet.rules;
         if g.sheet.source_measures[0].implicit_measure {
             if rules.min_measure_to_draw_number > 1.0 {
@@ -356,9 +336,10 @@ impl OpenSheetMusicDisplay {
         }
         self.create_or_refresh_render_backend();
         self.need_backend_update = false;
-        // PHASE B: this.drawer.setZoom(this.zoom)
         let g = self.graphic.as_mut().expect("checked above");
-        self.drawer.as_mut().expect("created above").draw_sheet(g);
+        let drawer = self.drawer.as_mut().expect("created above");
+        drawer.set_zoom(self.zoom);
+        drawer.draw_sheet(g);
         self.enable_or_disable_cursors(self.drawing_parameters.draw_cursors);
         if self.drawing_parameters.draw_cursors {
             let g = self.graphic.as_mut().expect("checked above");
@@ -373,7 +354,7 @@ impl OpenSheetMusicDisplay {
 
     /// Creates the drawer and works out the size of each page's backend.
     fn create_or_refresh_render_backend(&mut self) {
-        // PHASE B: free the old backends and remove them from the container
+        // the old backends go with the old drawer (OSMD frees them and empties the container)
         let mut drawer = MusicSheetDrawer::new(self.drawing_parameters.clone());
         drawer.drawable_bounding_box_element = self.draw_bounding_box.clone();
         drawer.bottom_line_visible = self.draw_bottom_line;
@@ -394,7 +375,9 @@ impl OpenSheetMusicDisplay {
             if page_number > rules.max_page_to_draw_number {
                 break;
             }
-            // PHASE B: createBackend(backendType, page): an SVG backend per page
+            // `createBackend(backendType, page)`: an SVG backend
+            let mut backend = VexFlowBackend::new_svg((self.page_context_factory)(page_number), self.zoom);
+            backend.graphical_music_page = Some(page);
             let height = if !rules.page_format.is_undefined() {
                 width / rules.page_format.aspect_ratio()
             } else {
@@ -407,7 +390,14 @@ impl OpenSheetMusicDisplay {
                 }
                 height * self.zoom * 10.0
             };
-            // PHASE B: backend.resize(width, height), clear(), fill and stroke style DefaultColorMusic
+            backend.resize(width, height);
+            backend.clear(rules);
+            // OSMD passes DefaultColorMusic even when it is undefined; the default rules set it
+            if let Some(color) = rules.default_color_music.as_deref() {
+                backend.get_context().set_fill_style(color);
+                backend.get_context().set_stroke_style(color);
+            }
+            drawer.backends.push(backend);
             self.page_backend_sizes.push(PageBackendSize { width, height });
         }
         self.drawer = Some(drawer);
@@ -420,7 +410,9 @@ impl OpenSheetMusicDisplay {
 
     /// Clears what was drawn and unloads the sheet.
     pub fn clear(&mut self) {
-        // PHASE B: this.drawer?.clear()
+        if let (Some(drawer), Some(g)) = (self.drawer.as_mut(), self.graphic.as_ref()) {
+            drawer.clear(g);
+        }
         self.reset();
     }
 
@@ -753,8 +745,8 @@ impl OpenSheetMusicDisplay {
                 if let Some(c) = self.cursors.get_mut(i) {
                     c.hide();
                 }
-                // PHASE B: the cursor goes on the backend of its page (RestoreCursorAfterRerender:
-                // `updateCurrentPage`) or the first one; OSMD only creates it if a backend exists
+                // OSMD attaches the cursor element to its page's backend container (DOM); here the
+                // cursor keeps its page number (`update_current_page`), all a renderer needs
                 let cursor = Cursor::with_options(self.cursors_options[i].clone());
                 if i < self.cursors.len() {
                     self.cursors[i] = cursor;
@@ -895,7 +887,9 @@ impl OpenSheetMusicDisplay {
     pub fn set_zoom(&mut self, value: f64) {
         self.zoom = value;
         self.zoom_updated = true;
-        // PHASE B: (graphic.GetCalculator as VexFlowMusicSheetCalculator).beamsNeedUpdate = zoomUpdated
+        if let Some(calculator) = self.calculator.as_mut() {
+            calculator.beams_need_update = self.zoom_updated;
+        }
     }
 
     pub fn follow_cursor(&self) -> bool {

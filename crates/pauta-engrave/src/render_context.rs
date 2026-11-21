@@ -79,6 +79,16 @@ pub trait RenderContext {
     fn assign_stroke_style(&mut self, style: &str);
     /// `ctx.lineCap = c`: no effect on `SVGContext`.
     fn assign_line_cap(&mut self, cap: &str);
+
+    /// `scale(x, y)` (OSMD's backends call it for the zoom; VexFlow never does).
+    fn scale(&mut self, _x: f64, _y: f64) {}
+    /// `resize(width, height)`, as `Renderer.resize` calls it on the context.
+    fn resize(&mut self, _width: f64, _height: f64) {}
+    /// `ctx.attributes[name] = value` (and `ctx.state[name]`): OSMD's SVG backend writes the
+    /// attribute objects of `SVGContext` directly (text colour, `font-size` in px, font weight
+    /// and style, `fill-opacity`). A call-recording proxy does not see these writes, so
+    /// recording contexts do not log them.
+    fn set_attribute(&mut self, _name: &str, _value: &str) {}
 }
 
 /// The CSS font of an SVG `<text>`, as `SVGContext` would set its attributes.
@@ -180,8 +190,52 @@ impl SvgFontState {
         }
     }
 
+    /// A direct write to one of `SVGContext`'s font attributes (see
+    /// [`RenderContext::set_attribute`]); other names are ignored.
+    pub fn set_attribute(&mut self, name: &str, value: &str) {
+        match name {
+            "font-family" => self.font.family = value.to_string(),
+            "font-size" => self.font.size = value.to_string(),
+            "font-weight" => self.font.weight = value.to_string(),
+            "font-style" => self.font.style = value.to_string(),
+            _ => {}
+        }
+    }
+
     pub fn measure_text(&self, measurer: &TextMeasurer, text: &str) -> TextMetrics {
         measurer.measure(text, &self.font)
+    }
+}
+
+/// The outer `<svg>` of an `SVGContext`: `resize` sets its `width` and `height`, `scale` its
+/// `viewBox` (`width / x`, `height / y`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SvgViewport {
+    pub width: f64,
+    pub height: f64,
+    pub scale_x: f64,
+    pub scale_y: f64,
+}
+
+impl Default for SvgViewport {
+    /// Before the first `resize` there is no `viewBox`.
+    fn default() -> Self {
+        SvgViewport { width: f64::NAN, height: f64::NAN, scale_x: 1.0, scale_y: 1.0 }
+    }
+}
+
+impl SvgViewport {
+    /// The scale from user units to screen pixels (`xMidYMid meet`). Chrome lays the `<svg>` out
+    /// in LayoutUnits (1/64 px, truncated) while the `viewBox` keeps the exact size, so a
+    /// fractional page height scales by slightly less than 1, which changes text sizes (see
+    /// [`TextMeasurer::measure_scaled`]).
+    pub fn screen_scale(&self) -> f32 {
+        let layout_unit = |v: f64| ((v as f32) * 64.0) as i32 as f32 / 64.0;
+        let (vb_w, vb_h) = ((self.width / self.scale_x) as f32, (self.height / self.scale_y) as f32);
+        if !(vb_w > 0.0 && vb_h > 0.0) {
+            return 1.0;
+        }
+        (layout_unit(self.width) / vb_w).min(layout_unit(self.height) / vb_h)
     }
 }
 

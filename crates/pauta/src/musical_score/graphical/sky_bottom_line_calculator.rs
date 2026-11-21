@@ -45,7 +45,7 @@ impl CanvasImageData {
 
 /// The VexFlow side of the sky/bottom line calculation: a `CanvasVexFlowBackend` to draw
 /// measures into and the `VexFlowMeasure` calls used on the way.
-// PHASE B: implement on CanvasVexFlowBackend + VexFlowMeasure (getVFStave, format, draw).
+/// Implemented by `vex_flow::canvas_vex_flow_backend::SkyBottomLineCanvasBackend`.
 pub trait SkyBottomLineCanvas {
     /// `measure.getVFStave().getWidth()`.
     fn stave_width(&self, g: &GraphicalMusicSheet, measure: GraphicalMeasureIx) -> f64;

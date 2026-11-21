@@ -1,10 +1,11 @@
 //! Port of `src/MusicalScore/Graphical/SkyBottomLineBatchCalculatorBackend.ts` (OSMD 1.9.7).
 //!
 //! The abstract backend renders many measures into one canvas, laid out as a table, and has
-//! the subclass read the lines from the pixels. The only subclass ported is the Plain one
-//! ([`super::plain_sky_bottom_line_batch_calculator_backend`]), so its three hooks are called
-//! directly. Rendering goes through [`SkyBottomLineCanvas`] (phase B). Left out: the
-//! `debugTmpCanvas` branches.
+//! the subclass read the lines from the pixels. The two subclasses,
+//! [`super::plain_sky_bottom_line_batch_calculator_backend`] and
+//! [`super::web_gl_sky_bottom_line_batch_calculator_backend`], are a flag whose hooks are called
+//! directly. Rendering goes through [`SkyBottomLineCanvas`]. Left out: the `debugTmpCanvas`
+//! branches.
 
 use crate::common::js::{js_max, js_min};
 use crate::musical_score::graphical::graphical_music_sheet::GraphicalMusicSheet;
@@ -12,6 +13,7 @@ use crate::musical_score::graphical::ix::GraphicalMeasureIx;
 use crate::musical_score::graphical::plain_sky_bottom_line_batch_calculator_backend as plain;
 use crate::musical_score::graphical::sky_bottom_line_calculation_result::SkyBottomLineCalculationResult;
 use crate::musical_score::graphical::sky_bottom_line_calculator::{SkyBottomLineCanvas, not_positive};
+use crate::musical_score::graphical::web_gl_sky_bottom_line_batch_calculator_backend as web_gl;
 
 /// `ISkyBottomLineBatchCalculatorBackendPartialTableConfiguration`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -42,15 +44,18 @@ pub struct SkyBottomLineBatchCalculatorBackend {
     element_height: f64,
     /// Set by `initialize`.
     table_configuration: Option<TableConfiguration>,
+    /// `WebGLSkyBottomLineBatchCalculatorBackend` rather than the Plain one.
+    web_gl: bool,
 }
 
 impl SkyBottomLineBatchCalculatorBackend {
-    /// `new PlainSkyBottomLineBatchCalculatorBackend(rules, measures)`; `canvas` is the
-    /// `CanvasVexFlowBackend` the constructor creates.
+    /// `new PlainSkyBottomLineBatchCalculatorBackend(rules, measures)` (or the WebGL one);
+    /// `canvas` is the `CanvasVexFlowBackend` the constructor creates.
     pub fn new(
         g: &GraphicalMusicSheet,
         measures: Vec<GraphicalMeasureIx>,
         canvas: Box<dyn SkyBottomLineCanvas>,
+        web_gl: bool,
     ) -> SkyBottomLineBatchCalculatorBackend {
         let max_width = measures
             .iter()
@@ -69,6 +74,7 @@ impl SkyBottomLineBatchCalculatorBackend {
             sampling_unit: g.sheet.rules.sampling_unit,
             element_height: 300.0,
             table_configuration: None,
+            web_gl,
         }
     }
 
@@ -82,7 +88,19 @@ impl SkyBottomLineBatchCalculatorBackend {
 
     /// Sets up the table and the canvas. OSMD throws (uncaught) for an empty table.
     pub fn initialize(&mut self) -> &mut Self {
-        let partial = plain::get_preferred_rendering_configuration(self.max_width, self.element_height);
+        if let Err(e) = self.try_initialize() {
+            panic!("{e}");
+        }
+        self
+    }
+
+    /// `initialize()`, with its exception as an error.
+    pub fn try_initialize(&mut self) -> Result<(), String> {
+        let partial = if self.web_gl {
+            web_gl::get_preferred_rendering_configuration(self.max_width, self.element_height)
+        } else {
+            plain::get_preferred_rendering_configuration(self.max_width, self.element_height)
+        };
         let table = TableConfiguration {
             element_width: partial.element_width,
             num_columns: partial.num_columns,
@@ -91,13 +109,14 @@ impl SkyBottomLineBatchCalculatorBackend {
         };
         self.table_configuration = Some(table);
         if table.num_rows < 1.0 || table.num_columns < 1.0 {
-            panic!("numRows or numColumns in tableConfiguration is 0");
+            return Err("numRows or numColumns in tableConfiguration is 0".to_string());
         }
         let width = table.element_width * table.num_columns;
         let height = self.element_height * table.num_rows;
         self.canvas.initialize_headless(width, height);
+        // onInitialize: nothing for Plain; WebGL's GL canvas and shader have no CPU counterpart
         plain::on_initialize(&table);
-        self
+        Ok(())
     }
 
     /// Renders the measures table by table and reads one result per measure.
@@ -139,7 +158,11 @@ impl SkyBottomLineBatchCalculatorBackend {
                     size_width: g.boxes[g[m].position_and_shape].size().width,
                 })
                 .collect();
-            results.extend(plain::calculate_from_canvas(&image, &geometry, self.sampling_unit, &table));
+            results.extend(if self.web_gl {
+                web_gl::calculate_from_canvas(&image, &geometry, self.sampling_unit, &table)
+            } else {
+                plain::calculate_from_canvas(&image, &geometry, self.sampling_unit, &table)
+            });
             i += num_elements_per_table;
         }
         results
