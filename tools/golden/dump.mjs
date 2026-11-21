@@ -68,7 +68,8 @@ async function pageMain(xml, width, walkOnly, mxlBase64, layout, calls) {
   div.style.width = width + "px";
   const osmd = new opensheetmusicdisplay.OpenSheetMusicDisplay(div, {
     autoResize: false, backend: "svg", drawTitle: true, drawComposer: true,
-    preferredSkyBottomLineBatchCalculatorBackend: 0, // Plain; the port has no WebGL path
+    // Plain; OSMD still switches to WebGL from 80 graphical measures (setPreferredSkyBottomLineBackendAutomatically)
+    preferredSkyBottomLineBatchCalculatorBackend: 0,
   });
   if (mxlBase64) {
     const bin = atob(mxlBase64);
