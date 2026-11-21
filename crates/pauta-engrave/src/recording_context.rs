@@ -2,7 +2,9 @@
 //! (`tools/golden/vexflow.mjs`) logs the original `SVGContext` calls: `[jsMethodName, ...args]`,
 //! property assignments as `["=lineWidth", w]`. `measureText` is logged as
 //! `["measureText", text]` and answered by [`TextMeasurer`] with the font `SVGContext` would have
-//! set, so format-time text widths match Chrome.
+//! set, so format-time text widths match Chrome. With `record_attributes`, OSMD's direct attribute
+//! writes are logged too (`["=attr", name, value]`; the golden recorder cannot see them), so a
+//! replay draws text at the size OSMD set.
 
 use crate::render_context::{GroupAttributes, RenderContext, SvgFontState, SvgViewport, TextMetrics};
 use crate::text_measurer::TextMeasurer;
@@ -65,6 +67,8 @@ pub struct RecordingContext {
     pub measures: Vec<Measure>,
     pub font: SvgFontState,
     pub viewport: SvgViewport,
+    /// Log [`RenderContext::set_attribute`] writes as `=attr` calls (off for golden comparisons).
+    pub record_attributes: bool,
     measurer: &'static TextMeasurer,
 }
 
@@ -81,6 +85,7 @@ impl RecordingContext {
             measures: Vec::new(),
             font: SvgFontState::default(),
             viewport: SvgViewport::default(),
+            record_attributes: false,
             measurer: TextMeasurer::shared(),
         }
     }
@@ -225,6 +230,9 @@ impl RenderContext for RecordingContext {
         (self.viewport.width, self.viewport.height) = (width, height);
     }
     fn set_attribute(&mut self, name: &str, value: &str) {
+        if self.record_attributes {
+            self.log("=attr", vec![name.into(), value.into()]);
+        }
         self.font.set_attribute(name, value);
     }
 }
@@ -305,6 +313,7 @@ pub fn replay(calls: &[Call], ctx: &mut dyn RenderContext) -> Result<(), String>
             "=lineWidth" => ctx.assign_line_width(num(0)?),
             "=strokeStyle" => ctx.assign_stroke_style(str(0)?),
             "=lineCap" => ctx.assign_line_cap(str(0)?),
+            "=attr" => ctx.set_attribute(str(0)?, str(1)?),
             "scale" => ctx.scale(num(0)?, num(1)?),
             "resize" => ctx.resize(num(0)?, num(1)?),
             _ => return Err(bad()),
