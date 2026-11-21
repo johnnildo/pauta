@@ -49,7 +49,7 @@ fn main() {
     osmd.render().expect("render");
     // A second render draws straight into a raster context of the page size the first one found
     // (replaying the recorded calls would lose OSMD's direct `font-size` attribute writes).
-    let size = osmd.page_backend_sizes.first().expect("a page").clone();
+    let size = *osmd.page_backend_sizes.first().expect("a page");
     osmd.page_context_factory =
         Box::new(move |_page| Box::new(RasterContext::new(size.width, size.height, scale)) as Box<dyn PageContext>);
     osmd.render().expect("render");
