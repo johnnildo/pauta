@@ -102,8 +102,15 @@ impl TextMeasurer {
     }
 
     pub fn measure(&self, text: &str, font: &CssFont) -> TextMetrics {
+        self.measure_scaled(text, font, 1.0)
+    }
+
+    /// [`TextMeasurer::measure`] for text whose screen transform scales by `screen_scale`: Blink
+    /// lays SVG text out with the font size times that factor (`LayoutSVGInlineText`'s scaled
+    /// font, `CalculateScreenFontSizeScalingFactor`) and divides the result by it.
+    pub fn measure_scaled(&self, text: &str, font: &CssFont, screen_scale: f32) -> TextMetrics {
         let text = collapse_white_space(text);
-        let size = effective_size(font.size_px());
+        let size = effective_size_f32(font.size_px() as f32 * screen_scale);
         if text.is_empty() || size.is_nan() || size <= 0.0 {
             return TextMetrics::default();
         }
@@ -142,10 +149,10 @@ impl TextMeasurer {
             bottom = bottom.max(ink.bottom);
         }
         TextMetrics {
-            x: left as f64,
-            y: top as f64,
-            width: (right - left) as f64,
-            height: (bottom - top) as f64,
+            x: (left / screen_scale) as f64,
+            y: (top / screen_scale) as f64,
+            width: ((right - left) / screen_scale) as f64,
+            height: ((bottom - top) / screen_scale) as f64,
         }
     }
 
@@ -585,7 +592,11 @@ fn glyph_bounds(font: FontRun, gid: ttf_parser::GlyphId, ft_scale: i64) -> Optio
 
 /// Blink's `FontDescription::EffectiveFontSize`.
 fn effective_size(px: f64) -> f32 {
-    ((px as f32) * 100.0).floor() / 100.0
+    effective_size_f32(px as f32)
+}
+
+fn effective_size_f32(px: f32) -> f32 {
+    (px * 100.0).floor() / 100.0
 }
 
 /// CSS `white-space: normal` on a single line: runs of white space become one space, and the

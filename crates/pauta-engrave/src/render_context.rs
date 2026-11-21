@@ -207,6 +207,38 @@ impl SvgFontState {
     }
 }
 
+/// The outer `<svg>` of an `SVGContext`: `resize` sets its `width` and `height`, `scale` its
+/// `viewBox` (`width / x`, `height / y`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SvgViewport {
+    pub width: f64,
+    pub height: f64,
+    pub scale_x: f64,
+    pub scale_y: f64,
+}
+
+impl Default for SvgViewport {
+    /// Before the first `resize` there is no `viewBox`.
+    fn default() -> Self {
+        SvgViewport { width: f64::NAN, height: f64::NAN, scale_x: 1.0, scale_y: 1.0 }
+    }
+}
+
+impl SvgViewport {
+    /// The scale from user units to screen pixels (`xMidYMid meet`). Chrome lays the `<svg>` out
+    /// in LayoutUnits (1/64 px, truncated) while the `viewBox` keeps the exact size, so a
+    /// fractional page height scales by slightly less than 1, which changes text sizes (see
+    /// [`TextMeasurer::measure_scaled`]).
+    pub fn screen_scale(&self) -> f32 {
+        let layout_unit = |v: f64| ((v as f32) * 64.0) as i32 as f32 / 64.0;
+        let (vb_w, vb_h) = ((self.width / self.scale_x) as f32, (self.height / self.scale_y) as f32);
+        if !(vb_w > 0.0 && vb_h > 0.0) {
+            return 1.0;
+        }
+        (layout_unit(self.width) / vb_w).min(layout_unit(self.height) / vb_h)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

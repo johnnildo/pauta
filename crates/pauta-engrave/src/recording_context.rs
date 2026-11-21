@@ -4,7 +4,7 @@
 //! `["measureText", text]` and answered by [`TextMeasurer`] with the font `SVGContext` would have
 //! set, so format-time text widths match Chrome.
 
-use crate::render_context::{GroupAttributes, RenderContext, SvgFontState, TextMetrics};
+use crate::render_context::{GroupAttributes, RenderContext, SvgFontState, SvgViewport, TextMetrics};
 use crate::text_measurer::TextMeasurer;
 
 /// A JSON-like value: one argument of a recorded call.
@@ -64,6 +64,7 @@ pub struct RecordingContext {
     pub calls: Vec<Call>,
     pub measures: Vec<Measure>,
     pub font: SvgFontState,
+    pub viewport: SvgViewport,
     measurer: &'static TextMeasurer,
 }
 
@@ -79,6 +80,7 @@ impl RecordingContext {
             calls: Vec::new(),
             measures: Vec::new(),
             font: SvgFontState::default(),
+            viewport: SvgViewport::default(),
             measurer: TextMeasurer::shared(),
         }
     }
@@ -175,7 +177,7 @@ impl RenderContext for RecordingContext {
     }
     fn measure_text(&mut self, text: &str) -> TextMetrics {
         self.log("measureText", vec![text.into()]);
-        let m = self.font.measure_text(self.measurer, text);
+        let m = self.measurer.measure_scaled(text, &self.font.font, self.viewport.screen_scale());
         let f = &self.font.font;
         self.measures.push(Measure {
             text: text.to_string(),
@@ -215,10 +217,13 @@ impl RenderContext for RecordingContext {
 
     fn scale(&mut self, x: f64, y: f64) {
         self.log("scale", vec![x.into(), y.into()]);
+        (self.viewport.scale_x, self.viewport.scale_y) = (x, y);
     }
     /// Not logged: `Renderer.resize` calls it on the renderer's own context, which a recording
     /// proxy around the backend's context does not see.
-    fn resize(&mut self, _width: f64, _height: f64) {}
+    fn resize(&mut self, width: f64, height: f64) {
+        (self.viewport.width, self.viewport.height) = (width, height);
+    }
     fn set_attribute(&mut self, name: &str, value: &str) {
         self.font.set_attribute(name, value);
     }
