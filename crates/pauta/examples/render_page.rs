@@ -6,6 +6,7 @@
 //! Same options as `tools/golden/dump.mjs`: container 1200 px, title and composer drawn, Plain
 //! skyline backend. The page size is the size OSMD gives the page's backend.
 
+use pauta::musical_score::graphical::vex_flow::vex_flow_backend::PageContext;
 use pauta::open_sheet_music_display::osmd_options::{IOSMDOptions, SkyBottomLineBatchCalculatorBackendType};
 use pauta::open_sheet_music_display::{LoadContent, OpenSheetMusicDisplay};
 use pauta_engrave::raster_context::RasterContext;
@@ -46,12 +47,14 @@ fn main() {
     };
     osmd.load(content, "Untitled Score").expect("load");
     osmd.render().expect("render");
-    let size = osmd.page_backend_sizes.first().expect("a page");
-    let mut ctx = RasterContext::new(size.width, size.height, scale);
-    draw_first_page(&mut osmd, &mut ctx);
+    // A second render draws straight into a raster context of the page size the first one found
+    // (replaying the recorded calls would lose OSMD's direct `font-size` attribute writes).
+    let size = osmd.page_backend_sizes.first().expect("a page").clone();
+    osmd.page_context_factory =
+        Box::new(move |_page| Box::new(RasterContext::new(size.width, size.height, scale)) as Box<dyn PageContext>);
+    osmd.render().expect("render");
+    let drawer = osmd.drawer_mut().expect("rendered");
+    let backend = drawer.backends.first_mut().expect("a page backend");
+    let ctx = backend.context_mut().as_any_mut().downcast_mut::<RasterContext>().expect("raster page context");
     ctx.save_png(png).expect("write the PNG");
 }
-
-/// TODO(phase B drawer): draw page 1 through the drawer's entry point (VexFlowMusicSheetDrawer);
-/// until it exists the PNG stays blank.
-fn draw_first_page(_osmd: &mut OpenSheetMusicDisplay, _ctx: &mut RasterContext) {}
