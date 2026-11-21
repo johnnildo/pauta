@@ -265,6 +265,8 @@ Chrome and writes `tests/golden/vexflow/<case>.json` (committed). Text calibrati
 | M4 | Breadth: beams, ties, slurs, tuplets, ornaments, grace notes, expressions | Matches across a growing slice of `test/data`. **Done 21-Nov-2026**: all 259 samples match (boxes and call streams) |
 | M5 | Cursor + interaction API (note ids, bounding boxes, colours) | piano-practice's `ScoreAdapter` can be implemented on it |
 | M6 | Slint `RenderContext` + app shell | A fixture renders in a window |
+| T | Test hardening: cargo-llvm-cov coverage, unit tests per module by risk with expected values recorded from OSMD in Chrome, proptest invariants, cargo-mutants per module (never the whole workspace), one named test per kept JS quirk | Coverage gaps closed on the risky modules; surviving mutants reviewed |
+| M7 | Cleanup: split the giant files, drop JS quirks no score depends on, remove paths piano-practice never reaches (tab), idiomatic API names | Goldens still match on fixtures and samples |
 
 ## Progress
 
