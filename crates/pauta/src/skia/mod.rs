@@ -1,9 +1,9 @@
 //! The parts of Skia (Chrome 158, branch `chrome/m158`) behind Chrome's software 2D canvas that
 //! decide which pixels a drawing covers: analytic anti-aliasing (`SkScan_AAAPath.cpp`) with its
-//! edges, edge builder and clipper, the path geometry they need and anti-aliased rects. OSMD's
-//! sky/bottom-line sampling reads the alpha of canvas pixels (`> 0`), so the headless canvas the
-//! port draws measures into has to cover the same pixels as Chrome's; tiny-skia's supersampling
-//! covers slightly different ones.
+//! edges, edge builder and clipper, the path geometry they need, anti-aliased rects and glyph
+//! masks. OSMD's sky/bottom-line sampling reads the alpha of canvas pixels (`> 0`), so the
+//! headless canvas the port draws measures into has to cover the same pixels as Chrome's;
+//! tiny-skia's supersampling covers slightly different ones.
 //!
 //! Each module names the Skia files it ports. The 16.16 fixed-point and f32 arithmetic is kept as
 //! in the C++ (Chrome builds Skia without `SK_RASTERIZE_EVEN_ROUNDING` and `SK_LEGACY_ALPHA_RUNS`);
@@ -17,6 +17,7 @@ pub mod geometry;
 pub mod path;
 pub mod scan_aaa_path;
 pub mod scan_antihair;
+pub mod text;
 
 /// `SkFixed`: 16.16 fixed point.
 pub type Fixed = i32;

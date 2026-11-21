@@ -9,8 +9,8 @@
 //! `setLineDash` (VexFlow assigns `lineDash`, which a canvas ignores) have no effect. It covers
 //! the pixels Chrome 158's software canvas covers (the sky/bottom lines read `alpha > 0`): Blink
 //! hands paths, rects and arcs to Skia as described at each method, and fills go through the
-//! port of Skia's scan converter in [`crate::skia`]. Text is drawn with the glyphs pauta-engrave's
-//! `TextMeasurer` lays out (Chrome's fonts), filled as outlines.
+//! port of Skia's scan converter in [`crate::skia`]; text is drawn as Skia draws glyph masks
+//! ([`skia::text`]) for the glyphs pauta-engrave's `TextMeasurer` lays out.
 //!
 //! Known differences from Chrome's canvas: `measureText` returns the SVG text box width (the
 //! canvas returns the advance width), shadows are not drawn, hairlines and the outlines of wider
@@ -38,7 +38,7 @@ use crate::musical_score::graphical::vex_flow::vex_flow_converter;
 use crate::skia;
 use crate::skia::IRect;
 use crate::skia::path::FillType;
-use crate::skia::scan_aaa_path::anti_fill_path;
+use crate::skia::scan_aaa_path::{Blitter, anti_fill_path};
 use crate::skia::scan_antihair::anti_fill_rect;
 
 /// `clear()`: clear the canvas, then fill it with `PageBackgroundColor` if there is one.
@@ -406,12 +406,38 @@ impl CanvasRasterContext {
         }
     }
 
+    /// `fillText`: Blink draws the shaped glyphs as a text blob at the float origin; Skia draws
+    /// each glyph's mask ([`skia::text`]). Synthetic bold and italic glyphs, and transforms other
+    /// than a uniform scale with translation, are filled as outlines instead (not ported).
     fn draw_text(&mut self, text: &str, x: f64, y: f64) {
         let Some(paint) = self.paint(&self.state.fill.clone()) else { return };
+        let Some(color) = self.premultiplied(&self.state.fill.clone()) else { return };
         let transform = self.state.transform;
         let glyphs = self.measurer.layout(text, &self.state.font);
+        let t = transform;
+        let masks = t.kx == 0.0 && t.ky == 0.0 && t.sx == t.sy && t.sx > 0.0;
+        // positionMatrix = CTM pre-translated to the blob origin
+        let (ox, oy) = (x as f32, y as f32);
+        let (tx, ty) =
+            if t.sx == 1.0 && t.sy == 1.0 { (t.tx + ox, t.ty + oy) } else { (t.tx + t.sx * ox, t.ty + t.sy * oy) };
+        let (width, height) = (self.width as i32, self.height as i32);
         let Some(pixmap) = self.pixmap.as_mut() else { return };
         for g in glyphs {
+            if masks && !g.synthetic_bold && !g.synthetic_italic {
+                let (ix, iy, sub_x) = skia::text::glyph_origin(g.x as f32, g.y as f32, t.sx, t.sy, tx, ty);
+                let size = if t.sy == 1.0 { g.size } else { g.size * t.sy };
+                let Some(mask) = skia::text::glyph_mask(g.font_data, g.face_index, g.glyph_id.0, size, sub_x) else {
+                    continue;
+                };
+                let mut blitter = PixmapBlitter { data: pixmap.data_mut(), width, height, color };
+                for j in 0..mask.height {
+                    for i in 0..mask.width {
+                        let v = mask.coverage[(j * mask.width + i) as usize];
+                        blitter.blit(ix + mask.left + i, iy + mask.top + j, v);
+                    }
+                }
+                continue;
+            }
             let mut builder = GlyphPath {
                 pb: PathBuilder::new(),
                 ox: x + g.x,
@@ -1162,6 +1188,36 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    /// A tablature fret number as Chrome draws it (test_tabs_simple.musicxml): a light-autohinted
+    /// glyph mask at a quarter-pixel x position. Chrome's coverage values pass through its mask
+    /// gamma table, so only the covered pixels are compared.
+    #[test]
+    fn text_covers_the_pixels_chrome_covers() {
+        #[rustfmt::skip]
+        let chrome: [[u8; 9]; 11] = [
+            [0, 0, 0, 0, 0, 0, 0, 0, 0],
+            [0, 0, 108, 204, 238, 179, 32, 0, 0],
+            [0, 76, 220, 61, 30, 187, 185, 0, 0],
+            [0, 183, 123, 0, 0, 45, 255, 13, 0],
+            [0, 224, 82, 0, 0, 2, 255, 53, 0],
+            [0, 233, 67, 0, 0, 0, 235, 67, 0],
+            [0, 209, 81, 0, 0, 1, 253, 56, 0],
+            [0, 181, 121, 0, 0, 45, 255, 14, 0],
+            [0, 84, 231, 66, 30, 188, 154, 0, 0],
+            [0, 0, 100, 216, 255, 185, 12, 0, 0],
+            [0, 0, 0, 0, 0, 0, 0, 0, 0],
+        ];
+        let mut c = CanvasRasterContext::new(90.0, 110.0);
+        c.set_raw_font("10pt Arial");
+        c.fill_text("0", 71.4784, 105.0);
+        for (j, row) in chrome.iter().enumerate() {
+            for (i, &want) in row.iter().enumerate() {
+                let got = alpha(&c, 71 + i, 95 + j);
+                assert_eq!(want > 0, got > 0, "({}, {}): chrome {want} got {got}", 71 + i, 95 + j);
+            }
+        }
     }
 
     #[test]

@@ -43,6 +43,8 @@ pub struct TextMeasurer {
 
 struct LoadedFace {
     face: rustybuzz::Face<'static>,
+    data: &'static [u8],
+    index: u32,
     weight: u16,
     italic: bool,
     /// The ascender and descender Skia reads (font units, descender negative).
@@ -276,6 +278,8 @@ impl TextMeasurer {
             let (ascender, descender) = skia_ascender_descender(&face);
             Some(&*Box::leak(Box::new(LoadedFace {
                 face,
+                data,
+                index,
                 weight: info.weight.0,
                 italic: info.style != fontdb::Style::Normal,
                 ascender,
@@ -331,6 +335,11 @@ fn skia_ascender_descender(face: &ttf_parser::Face) -> (i32, i32) {
 #[derive(Clone, Copy)]
 pub struct PlacedGlyph {
     pub face: &'static ttf_parser::Face<'static>,
+    /// The font file and the face's index in it.
+    pub font_data: &'static [u8],
+    pub face_index: u32,
+    /// Blink's effective font size (px).
+    pub size: f32,
     pub glyph_id: ttf_parser::GlyphId,
     /// The glyph origin relative to the text origin (the baseline start), in px, y down.
     pub x: f64,
@@ -383,6 +392,9 @@ impl TextMeasurer {
                 let ttf: &'static ttf_parser::Face<'static> = &run_font.face.face;
                 glyphs.push(PlacedGlyph {
                     face: ttf,
+                    font_data: run_font.face.data,
+                    face_index: run_font.face.index,
+                    size,
                     glyph_id: gid,
                     x: (pen + scale.hb_units(pos.x_offset as i64, upem)) as f64 / 65536.0,
                     y: -(scale.hb_units(pos.y_offset as i64, upem) as f64 / 65536.0),
