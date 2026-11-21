@@ -745,8 +745,8 @@ impl OpenSheetMusicDisplay {
                 if let Some(c) = self.cursors.get_mut(i) {
                     c.hide();
                 }
-                // PHASE B: the cursor goes on the backend of its page (RestoreCursorAfterRerender:
-                // `updateCurrentPage`) or the first one; OSMD only creates it if a backend exists
+                // OSMD attaches the cursor element to its page's backend container (DOM); here the
+                // cursor keeps its page number (`update_current_page`), all a renderer needs
                 let cursor = Cursor::with_options(self.cursors_options[i].clone());
                 if i < self.cursors.len() {
                     self.cursors[i] = cursor;
@@ -887,7 +887,9 @@ impl OpenSheetMusicDisplay {
     pub fn set_zoom(&mut self, value: f64) {
         self.zoom = value;
         self.zoom_updated = true;
-        // PHASE B: (graphic.GetCalculator as VexFlowMusicSheetCalculator).beamsNeedUpdate = zoomUpdated
+        if let Some(calculator) = self.calculator.as_mut() {
+            calculator.beams_need_update = self.zoom_updated;
+        }
     }
 
     pub fn follow_cursor(&self) -> bool {
