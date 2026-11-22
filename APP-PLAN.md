@@ -41,8 +41,9 @@ reusable where needed). GPL-3.0-only, like pauta-viewer, because of Slint.
    click, timing window, note-recognition screen.
 4. **Polish**: settings persistence, Windows build check, packaging (AppImage / Windows installer).
 
-The TS app's last day was spent on sight-reading timing fixes; slice 3 takes the logic as it stands
-at its last commit and records open questions rather than redesigning it.
+The TS app's last day was spent on sight-reading timing fixes that never worked; slice 3 redesigns
+that timing from the model in "Slice 3: what the timing model must satisfy" below instead of porting it.
+Slice 2's wait mode also needs leftover notes handed on to the next position (suspected bug 11).
 
 ## Known timing bugs (João, 22-Nov-2026)
 
