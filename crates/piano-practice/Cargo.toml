@@ -1,0 +1,12 @@
+[package]
+name = "piano-practice"
+description = "Piano practice app on pauta: practice core (score adapter, practice session, note recognition, metronome)"
+# Same licence as pauta-viewer, whose Slint window the app shell will use (slice 2).
+license = "GPL-3.0-only"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+pauta = { path = "../pauta" }
+indexmap = "2"

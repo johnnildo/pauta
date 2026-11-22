@@ -1,0 +1,87 @@
+//! Raw MIDI to note events, from `onMidiMessage` in `src/renderer/app.ts`, plus a velocity floor.
+//!
+//! DIVERGENCE: TS passes every note-on to the practice logic. On João's piano a grazed key sends
+//! a note-on at velocity 8-13 inside chords, which practice mode counts as a wrong note (and
+//! then wants the whole chord again). Note-ons below `min_velocity` are dropped, with their
+//! note-offs.
+
+use crate::clock::Timestamp;
+
+pub const DEFAULT_MIN_VELOCITY: u8 = 20;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoteEvent {
+    On { pitch: i32, velocity: u8, at: Timestamp },
+    Off { pitch: i32, at: Timestamp },
+}
+
+#[derive(Clone, Debug)]
+pub struct NoteInput {
+    pub min_velocity: u8,
+    dropped: [bool; 128],
+}
+
+impl Default for NoteInput {
+    fn default() -> Self {
+        NoteInput::new(DEFAULT_MIN_VELOCITY)
+    }
+}
+
+impl NoteInput {
+    pub fn new(min_velocity: u8) -> NoteInput {
+        NoteInput { min_velocity, dropped: [false; 128] }
+    }
+
+    /// The note event in a MIDI message received at `at`, if it is one that counts. Note-on with
+    /// velocity 0 is a note-off; other channel messages are ignored.
+    pub fn message(&mut self, data: &[u8], at: Timestamp) -> Option<NoteEvent> {
+        let (&status, &pitch, &velocity) = match data {
+            [s, p, v, ..] => (s, p, v),
+            _ => return None,
+        };
+        let kind = status & 0xf0;
+        if kind != 0x90 && kind != 0x80 {
+            return None;
+        }
+        let key = usize::from(pitch & 0x7f);
+        let pitch = i32::from(pitch & 0x7f);
+        if kind == 0x90 && velocity > 0 {
+            if velocity < self.min_velocity {
+                self.dropped[key] = true;
+                return None;
+            }
+            self.dropped[key] = false;
+            Some(NoteEvent::On { pitch, velocity, at })
+        } else if std::mem::take(&mut self.dropped[key]) {
+            None
+        } else {
+            Some(NoteEvent::Off { pitch, at })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_note_on_and_both_kinds_of_note_off() {
+        let mut input = NoteInput::new(0);
+        let at = Timestamp(5);
+        assert_eq!(input.message(&[0x91, 60, 70], at), Some(NoteEvent::On { pitch: 60, velocity: 70, at }));
+        assert_eq!(input.message(&[0x91, 60, 0], at), Some(NoteEvent::Off { pitch: 60, at }));
+        assert_eq!(input.message(&[0x80, 60, 40], at), Some(NoteEvent::Off { pitch: 60, at }));
+        assert_eq!(input.message(&[0xb0, 64, 127], at), None);
+        assert_eq!(input.message(&[0xf8], at), None);
+    }
+
+    #[test]
+    fn drops_grazed_keys_and_their_release() {
+        let mut input = NoteInput::default();
+        let at = Timestamp(0);
+        assert_eq!(input.message(&[0x90, 62, 11], at), None);
+        assert_eq!(input.message(&[0x80, 62, 0], at), None);
+        assert_eq!(input.message(&[0x90, 62, 50], at), Some(NoteEvent::On { pitch: 62, velocity: 50, at }));
+        assert_eq!(input.message(&[0x80, 62, 0], at), Some(NoteEvent::Off { pitch: 62, at }));
+    }
+}

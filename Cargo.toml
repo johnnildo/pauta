@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/pauta", "crates/pauta-engrave", "crates/pauta-viewer"]
+members = ["crates/pauta", "crates/pauta-engrave", "crates/pauta-viewer", "crates/piano-practice"]
 
 [workspace.package]
 version = "0.1.0"
