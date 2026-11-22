@@ -6,3 +6,7 @@ license = "GPL-3.0-only"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+
+[dependencies]
+pauta = { path = "../pauta" }
+indexmap = "2"

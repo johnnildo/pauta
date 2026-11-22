@@ -3,3 +3,6 @@
 //! the app shell. See `APP-PLAN.md` at the workspace root.
 
 pub mod clock;
+pub mod mock_score_adapter;
+pub mod pauta_score_adapter;
+pub mod score_adapter;
