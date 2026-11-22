@@ -4,6 +4,7 @@
 
 pub mod clock;
 pub mod letter_practice;
+pub mod metronome;
 pub mod mock_score_adapter;
 pub mod pauta_score_adapter;
 pub mod practice_engine;
