@@ -264,7 +264,7 @@ Chrome and writes `tests/golden/vexflow/<case>.json` (committed). Text calibrati
 | M3 | OSMD layout: `EngravingRules`, `MusicSheetCalculator` (+VexFlow), `MusicSystemBuilder`, `SkyBottomLineCalculator`, `BoundingBox`, drawer | System breaks and notehead positions match on the fixtures. **Done 21-Nov-2026**: boxes and page call streams match on the 4 fixtures |
 | M4 | Breadth: beams, ties, slurs, tuplets, ornaments, grace notes, expressions | Matches across a growing slice of `test/data`. **Done 21-Nov-2026**: all 259 samples match (boxes and call streams) |
 | M5 | Cursor + interaction API (note ids, bounding boxes, colours) | piano-practice's `ScoreAdapter` can be implemented on it. **Done 21-Nov-2026** (`crates/pauta/src/score.rs`) |
-| M6 | Slint `RenderContext` + app shell | A fixture renders in a window |
+| M6 | Slint `RenderContext` + app shell | A fixture renders in a window. **Done 22-Nov-2026** (`crates/pauta-viewer`, checked off-screen; see "Viewer (M6)") |
 | T | Test hardening: cargo-llvm-cov coverage, unit tests per module by risk with expected values recorded from OSMD in Chrome, proptest invariants, cargo-mutants per module (never the whole workspace), one named test per kept JS quirk | Coverage gaps closed on the risky modules; surviving mutants reviewed |
 | M7 | Cleanup: split the giant files, drop JS quirks no score depends on, remove paths piano-practice never reaches (tab), idiomatic API names | Goldens still match on fixtures and samples |
 
@@ -313,6 +313,12 @@ Chrome and writes `tests/golden/vexflow/<case>.json` (committed). Text calibrati
   samples' boxes and call streams equal to OSMD's. A colour change redraws in 0.3 ms
   (test-score; full render 6.8 ms) and 29 ms (CharlesGounod_Meditation; full render 520 ms),
   release build.
+
+- 22-Nov-2026: M6 done (branch `m6-slint`). `crates/pauta-viewer`: a Slint 1.19 window showing a
+  score with the cursor, keys for cursor, colouring and the wrong-note overlay, re-layout on resize.
+  Pages are raster tiles at the window's scale factor; checked off-screen with Slint's software
+  renderer (`--headless`, `tests/headless.rs`). Run:
+  `cargo run --release -p pauta-viewer -- [score.musicxml|.mxl]`.
 
 - 18-Nov-2026: pauta-engrave foundation: tables, music, element, glyph, bounding boxes, the `Vf`
   arena with stubs for the whole scope, the stave side (stave, barline, clef, key and time
@@ -384,6 +390,51 @@ the TS adapter's logic in Chrome; `tests/score_api.rs` compares against them.
   SVG group, leaves them black).
 - The TS adapter appends overlays to the first page's SVG; `Score` puts them on the page of the
   note they are placed by.
+
+## Viewer (M6)
+
+`crates/pauta-viewer` is a viewer and test bed for `Score`, not the practice app (no MIDI, no
+practice logic). Run it with
+
+    cargo run --release -p pauta-viewer -- [score.musicxml|score.mxl]
+
+(default `tests/fixtures/test-score.musicxml`). Keys: Right / Left move the cursor, Home resets
+it, G colours the notes at the cursor green, R marks a wrong note a semitone above the top note at
+the cursor, C clears colours and overlays. The status line lists the notes at the cursor.
+
+- **How a page reaches the screen.** Slint has no immediate-mode canvas and the long samples draw
+  ~177k calls per page, so there is no Slint `RenderContext`. `Score::draw_page` replays into
+  `TileFan` (`tiles.rs`), which forwards each call to pauta-engrave's tiny-skia `RasterContext`
+  tiles, shifted to each tile's top; the pixels become `slint::Image`s in a `ScrollView`. Tiles
+  are 1024 device pixels high at the window's scale factor: pages are endless (a 1200 x 41765 px
+  page would be one 800 MB image at scale 2, beyond GPU texture limits). Tiles are drawn near the
+  viewport and dropped far from it; a colour or overlay change drops the tiles of its page only.
+  The cursor is a Slint `Rectangle` over the images, as OSMD's cursor `<img>` lies over the SVG,
+  so a cursor move redraws nothing. Tiles match a whole-page raster up to anti-aliasing noise
+  (shifted coordinates round differently in f32).
+- **Window.** A new scale factor (watched as `1px / 1phx`) draws the tiles again at that
+  resolution; a new viewport width lays the score out again after a 250 ms debounce, keeping the
+  cursor step (colours and overlays are dropped, as `Score::render` drops them). After a cursor
+  move the view scrolls as piano-practice's `scrollCursorIntoView` does.
+- **Off-screen.** `pauta-viewer SCORE --headless OUT.png [--size WxH] [--scale S] [--keys
+  "Right*4 G R"]` renders the window with Slint's software renderer through a minimal
+  `Platform`, dispatches the keys as window events, writes the frame and prints timings.
+- **Timings** (release, headless, 1248 x 900 window; the first frame includes load and layout):
+  test-score 48 ms to the first frame, 2.6 ms per cursor key, 5 ms for G (scale 2: 10 and 14 ms);
+  ActorPreludeSample (41765 px) 1.5 s to the first frame (load and layout 1.3 s), 6 ms per cursor
+  key at scale 1 (18 ms at scale 2, mostly the software renderer filling 2496 x 1800 px), up to
+  75 ms when a key scrolls to undrawn tiles or recolours (G, R, C).
+- **Licence.** Slint is `GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR
+  LicenseRef-Slint-Software-3.0`. pauta-viewer uses it under GPLv3 and is itself GPL-3.0-only;
+  pauta and pauta-engrave do not depend on Slint and keep their BSD-3-Clause and MIT licences. An
+  app shipped under another licence would take the Royalty-free licence, which asks for
+  attribution (Slint's `AboutSlint` widget or a "Made with Slint" badge).
+- **Windows** (not built there yet): no Linux-only paths; score fonts come from pauta-engrave's
+  fontdb system loading, the status line's from Slint. The default backend is winit with femtovg
+  (OpenGL); where OpenGL is missing (VMs, some remote desktops) `SLINT_BACKEND=winit-software`
+  selects the software renderer. The default score path is compiled in (`CARGO_MANIFEST_DIR`), so
+  a copied binary needs a score argument. The binary is a console program (timings go to the
+  console).
 
 ## Known engrave mismatches
 
