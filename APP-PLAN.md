@@ -41,3 +41,20 @@ reusable where needed). GPL-3.0-only, like pauta-viewer, because of Slint.
 
 The TS app's last day was spent on sight-reading timing fixes; slice 3 takes the logic as it stands
 at its last commit and records open questions rather than redesigning it.
+
+## Known timing bugs (João, 22-Nov-2026)
+
+The TS app has timing bugs that the earlier Claude sessions kept failing to fix; the churn is
+in sight-reading (about ten fixes on 28-Mar), with earlier chord-window fixes (21-23 Mar). So
+timing code is not ported blind:
+
+- Slice 1 ports the practice-mode logic and its tests faithfully, but reviews every timing path
+  (chord-window debounce, setTimeout chains, flush, metronome, beat evaluation) and records the
+  suspected bugs below with evidence (a failing test where possible), instead of copying them.
+- Slice 3 redesigns sight-reading timing from an explicit model: MIDI events carry their own
+  timestamps (midir gives microseconds), beats are scheduled times, and acceptance windows are
+  computed from both. That replaces judging notes by when a timer callback happens to run.
+
+### Suspected bugs
+
+(filled in by slice 1)
