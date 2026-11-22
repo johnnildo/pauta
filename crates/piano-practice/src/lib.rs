@@ -1,0 +1,5 @@
+//! The practice core of piano-practice (the Electron/TypeScript app in
+//! `~/repos/Typescript/Desktop/piano-practice`), on pauta. No UI, MIDI or audio: those come with
+//! the app shell. See `APP-PLAN.md` at the workspace root.
+
+pub mod clock;
