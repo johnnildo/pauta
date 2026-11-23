@@ -462,3 +462,17 @@ fn note_recognition_takes_the_notes_and_counts() {
     r.c.stop_letters();
     assert!(r.c.letters.is_none());
 }
+
+#[test]
+fn tapping_a_bar_moves_the_cursor_there_stopped_or_practising() {
+    let mut r = rig("chords-score");
+    let starts = r.loaded().measure_starts.clone();
+    r.c.action(Action::TapBar(2));
+    assert_eq!(r.session().current_position, starts[2]);
+    assert_eq!(r.c.status(), Some(PracticeStatus::Idle));
+    r.c.action(Action::StartStop);
+    r.c.action(Action::TapBar(1));
+    assert_eq!((r.c.status(), r.session().current_position), (Some(PracticeStatus::Waiting), starts[1]));
+    r.c.action(Action::TapBar(99));
+    assert_eq!(r.session().current_position, starts[1], "a bar that is not there is ignored");
+}

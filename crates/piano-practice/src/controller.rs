@@ -39,7 +39,8 @@ pub enum Action {
     /// The Loop button: choose a loop (tap its first and last bar), or clear the loop set, or
     /// give up choosing.
     Loop,
-    /// A bar of the score was tapped: its index in `Loaded::measure_starts`.
+    /// A bar of the score was tapped: its index in `Loaded::measure_starts`. Picks a loop bar
+    /// while a loop is being chosen, else moves the cursor to the bar's start.
     TapBar(usize),
 }
 
@@ -400,7 +401,12 @@ impl Controller {
                         l.loop_choice = None;
                         l.set_loop(first, bar);
                     }
-                    None => {}
+                    None => {
+                        if let Some(&to) = l.measure_starts.get(bar) {
+                            debug_log::line(&format!("[app] Tapped bar {}: to position {}", l.measure_numbers[bar], to + 1));
+                            l.session.jump_to(to);
+                        }
+                    }
                 }
                 self.collect();
                 return;

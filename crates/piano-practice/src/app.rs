@@ -1170,8 +1170,8 @@ impl App {
         self.sync();
     }
 
-    /// A tap on the score at (`x`, `y`) in the document (the pages' coordinates): picks a bar
-    /// while a loop is being chosen.
+    /// A tap on the score at (`x`, `y`) in the document (the pages' coordinates): see
+    /// [`Action::TapBar`].
     pub fn tap_score(&self, x: f64, y: f64) {
         let bar = {
             let c = self.controller.borrow();
