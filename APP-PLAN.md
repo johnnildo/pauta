@@ -37,6 +37,12 @@ reusable where needed). GPL-3.0-only, like pauta-viewer, because of Slint.
 2. **App shell**: Slint window on pauta-viewer's tiles, open file, MIDI via midir, practice mode
    wired end to end, keyboard navigation, status bar, logging. Tested headless with injected
    MIDI events; on Linux also through a virtual ALSA port.
+   Done (22-Nov-2026, branch `app-shell`): `piano-practice [SCORE] [--midi NAME] [--no-midi]
+   [--fullscreen]`, touch toolbar, status bar, keys j/k J/K Space Ctrl+O and Ctrl+G (go to a
+   measure; TS went to a position), midir with reconnect by polling, MIDI timestamps on the
+   session clock, rfd file dialog (XDG portal), debug log appending with rotation. Bugs 11 and
+   14 fixed, velocity not used (bug 10). Tests: controller end to end, headless window (PNGs),
+   virtual ALSA port (skips without `/dev/snd/seq` access, as over ssh: not yet run).
 3. **Sight-reading**: generator port (goldens from the TS generator with the same seeds), metronome
    click, timing window, note-recognition screen.
 4. **Polish**: settings persistence, Windows build check, packaging (AppImage / Windows installer).
