@@ -476,3 +476,25 @@ fn tapping_a_bar_moves_the_cursor_there_stopped_or_practising() {
     r.c.action(Action::TapBar(99));
     assert_eq!(r.session().current_position, starts[1], "a bar that is not there is ignored");
 }
+
+#[test]
+fn going_back_wipes_the_green_and_red_marks() {
+    let mut r = rig("chords-score");
+    let starts = r.loaded().measure_starts.clone();
+    r.c.action(Action::StartStop);
+    while r.session().current_position < starts[1] + 1 {
+        let expected = r.expected();
+        r.chord(&expected);
+        r.settle();
+        r.release(&expected);
+    }
+    let wrong = r.expected().iter().max().unwrap() + 1;
+    r.chord(&[wrong]);
+    r.settle();
+    assert!(r.c.marks().iter().any(|m| m.kind == MarkKind::Green));
+    // forward keeps the marks of the bars played
+    r.c.action(Action::NextMeasure);
+    assert!(r.c.marks().iter().any(|m| m.kind == MarkKind::Green));
+    r.c.action(Action::PreviousMeasure);
+    assert_eq!(r.c.marks(), Vec::new(), "back: all black again");
+}

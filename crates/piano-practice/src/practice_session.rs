@@ -470,12 +470,18 @@ impl<S: ScoreAdapter> PracticeSession<S> {
 
     /// Moves the cursor to `position` (TS `jumpTo`; callers clamp below 0 themselves). While
     /// stopped it only moves the cursor; a completed session becomes idle, to start from there.
+    /// Going back clears every green note and red mark, so the bars to replay are black again.
     pub fn jump_to(&mut self, position: usize) {
         // DIVERGENCE: TS returns unless practising.
         if self.status == PracticeStatus::Complete {
             self.status = PracticeStatus::Idle;
         }
+        let back = position < self.current_position;
         self.walk_to(position);
+        if back && !self.wrapping {
+            // DIVERGENCE: TS keeps the colours; João wants them wiped (23-Nov-2026)
+            self.score.render();
+        }
 
         // DIVERGENCE (bug 14): TS keeps the open chord window, so notes played just before the
         // jump are judged at the new position.
