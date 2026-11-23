@@ -161,6 +161,8 @@ fn notes_carry_the_time_they_were_played() {
     let mut r = rig("test-score");
     r.c.action(Action::StartStop);
     let p = r.expected()[0];
+    // The clock must be older than the 50 ms we backdate by, or timestamp_of saturates to its origin.
+    std::thread::sleep(Duration::from_millis(100));
     let played = Instant::now() - Duration::from_millis(50);
     r.sink.push(&[0x90, p as u8, 64], played);
     r.pump();
