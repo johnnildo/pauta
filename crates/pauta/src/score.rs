@@ -102,6 +102,17 @@ pub struct NoteBox {
     pub head_index: usize,
 }
 
+/// Where a measure was drawn: from the top of its system's first staff to the bottom of its last,
+/// as the cursor spans it, and across the measure's width.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MeasureBox {
+    /// The measure's index in the sheet (the cursor iterator's `current_measure_index`).
+    pub measure_index: usize,
+    /// 0-based page index.
+    pub page: usize,
+    pub rect: Rect,
+}
+
 /// A wrong-note marker: an ellipse where the played pitch would sit on the staff.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WrongNoteOverlay {
@@ -447,6 +458,39 @@ impl Score {
             Direction::Next => starts.iter().copied().find(|&s| s > cursor_position).unwrap_or(cursor_position),
             Direction::Prev => starts.iter().copied().take_while(|&s| s < cursor_position).last().unwrap_or(0),
         }
+    }
+
+    /// The measures as drawn, in sheet order, one box per measure (its first visible staff's
+    /// width; multi-rest measures that are not drawn are left out).
+    pub fn measure_boxes(&self) -> Vec<MeasureBox> {
+        let g = self.graphic();
+        let zoom = self.osmd.zoom;
+        let mut boxes = Vec::new();
+        for (measure_index, row) in g.measure_list.iter().enumerate() {
+            let visible = row.iter().flatten().copied().find(|&m| {
+                g[m].parent_staff.is_some_and(|staff| g.sheet.staff(staff).is_visible(&g.sheet))
+            });
+            let Some(m) = visible else { continue };
+            let Some(system) = g[m].parent_music_system else { continue };
+            let (Some(&first), Some(&last)) = (g[system].staff_lines.first(), g[system].staff_lines.last()) else {
+                continue;
+            };
+            let Some(page) = g[system].parent.and_then(|p| g.music_pages.iter().position(|&q| q == p)) else {
+                continue;
+            };
+            let bb = &g.boxes[g[m].position_and_shape];
+            let system_y = g.boxes[g[system].position_and_shape].absolute_position().y;
+            let top = system_y + g.boxes[g[first].position_and_shape].relative_position().y;
+            let bottom = system_y + g.boxes[g[last].position_and_shape].relative_position().y + g[last].staff_height;
+            let rect = Rect {
+                x: bb.absolute_position().x * 10.0 * zoom,
+                y: top * 10.0 * zoom,
+                width: bb.size().width * 10.0 * zoom,
+                height: (bottom - top) * 10.0 * zoom,
+            };
+            boxes.push(MeasureBox { measure_index, page, rect });
+        }
+        boxes
     }
 
     // ------------------------------------------------------------------ notes and shapes
