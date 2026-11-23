@@ -1,4 +1,83 @@
+//! piano-practice: practise a MusicXML or MXL score on a MIDI piano.
+//!
+//!     piano-practice [SCORE] [--midi NAME] [--no-midi] [--fullscreen]
+//!
+//! `--midi NAME` connects only to ports whose name contains NAME (default: the first port that
+//! is not "Midi Through"). The debug log is `debug.log` in the config dir
+//! (`~/.config/piano-practice/` on Linux).
+
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use piano_practice::app::{self, App, MainWindow};
+use piano_practice::clock::RealClock;
+use piano_practice::controller::Controller;
+use piano_practice::debug_log;
+use piano_practice::midi::MidiSink;
+use piano_practice::practice_session::SessionOptions;
+use slint::ComponentHandle;
+
+const USAGE: &str = "usage: piano-practice [SCORE] [--midi NAME] [--no-midi] [--fullscreen]";
+
+struct Args {
+    score: Option<PathBuf>,
+    midi: Option<String>,
+    no_midi: bool,
+    fullscreen: bool,
+}
+
+fn parse_args() -> Result<Args, String> {
+    let mut args = Args { score: None, midi: None, no_midi: false, fullscreen: false };
+    let mut it = std::env::args().skip(1);
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--midi" => args.midi = Some(it.next().ok_or(format!("--midi needs a name\n{USAGE}"))?),
+            "--no-midi" => args.no_midi = true,
+            "--fullscreen" => args.fullscreen = true,
+            "-h" | "--help" => return Err(USAGE.to_string()),
+            _ if a.starts_with("--") => return Err(format!("unknown option {a}\n{USAGE}")),
+            _ => args.score = Some(PathBuf::from(a)),
+        }
+    }
+    Ok(args)
+}
+
+fn run(args: Args) -> Result<(), String> {
+    if let Some(path) = debug_log::default_path()
+        && let Err(e) = debug_log::init(&path, true)
+    {
+        eprintln!("piano-practice: no debug log at {}: {e}", path.display());
+    }
+    debug_log::line(&format!("[app] Starting on {} ({})", std::env::consts::OS, std::env::consts::ARCH));
+    let ui = MainWindow::new().map_err(|e| e.to_string())?;
+    if args.fullscreen {
+        ui.window().set_fullscreen(true);
+    }
+    let controller = Controller::new(Rc::new(RealClock::new()), SessionOptions::default());
+    // midir's thread posts a drain to the UI thread for every message
+    let sink = MidiSink::new(|| {
+        let _ = slint::invoke_from_event_loop(|| {
+            if let Some(app) = app::current() {
+                app.pump();
+            }
+        });
+    });
+    let app = App::new(ui, controller, sink);
+    if !args.no_midi {
+        app.start_midi(args.midi);
+    }
+    if let Some(score) = &args.score {
+        app.open(score);
+    }
+    app.ui.run().map_err(|e| e.to_string())?;
+    debug_log::line("[app] Window closed");
+    Ok(())
+}
+
 fn main() {
-    eprintln!("piano-practice: the app shell is not written yet (APP-PLAN.md, slice 2)");
-    std::process::exit(1);
+    if let Err(e) = parse_args().and_then(run) {
+        eprintln!("piano-practice: {e}");
+        debug_log::line(&format!("[app] Error: {e}"));
+        std::process::exit(1);
+    }
 }

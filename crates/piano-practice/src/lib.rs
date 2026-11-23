@@ -1,10 +1,15 @@
-//! The practice core of piano-practice (the Electron/TypeScript app in
-//! `~/repos/Typescript/Desktop/piano-practice`), on pauta. No UI, MIDI or audio: those come with
-//! the app shell. See `APP-PLAN.md` at the workspace root.
+//! piano-practice, the Electron/TypeScript app in `~/repos/Typescript/Desktop/piano-practice`
+//! on pauta (see `APP-PLAN.md` at the workspace root): the practice core (clock, score adapter,
+//! practice session, note recognition, metronome) and the app shell (Slint window, MIDI through
+//! midir, debug log).
 
+pub mod app;
 pub mod clock;
+pub mod controller;
+pub mod debug_log;
 pub mod letter_practice;
 pub mod metronome;
+pub mod midi;
 pub mod midi_input;
 pub mod mock_score_adapter;
 pub mod pauta_score_adapter;

@@ -1,0 +1,625 @@
+//! The Slint window: a toolbar with big touch targets, the score pages (pauta-viewer's
+//! [`PageTiles`]) with the cursor, and a status bar; wired to the [`Controller`].
+//!
+//! Made for a portrait touchscreen on the piano (1080 x 1920) but laid out for any size: the
+//! score is laid out again for the window's width after resizing settles, as in pauta-viewer.
+
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::{Rc, Weak};
+use std::time::Duration;
+
+use pauta_viewer::pages::{PageTiles, container_width_for, scroll_target};
+use slint::{Image, Model, ModelRc, Timer, TimerMode, VecModel};
+
+use crate::controller::{Action, Controller};
+use crate::debug_log;
+use crate::midi::{MidiManager, MidiSink, MidirBackend};
+
+slint::slint! {
+    #[edition = "1.19"]
+    import { ScrollView, LineEdit } from "std-widgets.slint";
+
+    export struct PageData { x: length, y: length, width: length, height: length }
+    export struct TileData { x: length, y: length, width: length, height: length, image: image }
+
+    component BigButton inherits Rectangle {
+        in property <string> text;
+        in property <bool> enabled: true;
+        in property <bool> primary: false;
+        callback clicked();
+        min-height: 64px;
+        min-width: 72px;
+        horizontal-stretch: 1;
+        border-radius: 10px;
+        background: !root.enabled ? #3f3f46
+            : touch.pressed ? (root.primary ? #15803d : #71717a)
+            : (root.primary ? #16a34a : #52525b);
+        touch := TouchArea {
+            enabled: root.enabled;
+            clicked => { root.clicked(); }
+        }
+        Text {
+            text: root.text;
+            color: root.enabled ? #fafafa : #a1a1aa;
+            font-size: 22px;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    export component MainWindow inherits Window {
+        title: root.window-title;
+        preferred-width: 1280px;
+        preferred-height: 900px;
+        min-width: 360px;
+        min-height: 480px;
+        background: #1e1e1e;
+        forward-focus: keys;
+
+        in property <string> window-title: "Piano Practice";
+        in property <[PageData]> pages;
+        in property <[TileData]> tiles;
+        in property <length> content-width;
+        in property <length> content-height;
+        in property <bool> cursor-visible;
+        in property <length> cursor-x;
+        in property <length> cursor-y;
+        in property <length> cursor-width;
+        in property <length> cursor-height;
+        in property <string> start-label: "Start";
+        in property <bool> can-start;
+        in property <bool> can-navigate;
+        in property <string> midi-text;
+        in property <string> position-text;
+        in property <string> state-text;
+        in property <string> result-text;
+        in property <bool> result-wrong;
+        in property <int> measure-count;
+        in-out property <bool> goto-visible;
+        in-out property <length> viewport-y <=> view.content-y;
+        out property <length> visible-width: view.visible-width;
+        out property <length> visible-height: view.visible-height;
+        out property <float> scale-factor: 1px / 1phx;
+
+        callback open-clicked();
+        callback start-clicked();
+        callback previous-measure-clicked();
+        callback next-measure-clicked();
+        callback restart-clicked();
+        callback key(string, bool) -> bool;
+        callback goto-accepted(string);
+        callback viewport-changed();
+        callback geometry-changed();
+
+        public function refocus() { keys.focus(); }
+
+        changed visible-width => { root.geometry-changed(); }
+        changed scale-factor => { root.geometry-changed(); }
+
+        VerticalLayout {
+            Rectangle {
+                background: #2d2d2d;
+                HorizontalLayout {
+                    padding: 10px;
+                    spacing: 10px;
+                    BigButton { text: "Open"; clicked => { root.open-clicked(); } }
+                    BigButton {
+                        text: root.start-label;
+                        primary: true;
+                        enabled: root.can-start;
+                        clicked => { root.start-clicked(); }
+                    }
+                    BigButton {
+                        text: "◀ Measure";
+                        enabled: root.can-navigate;
+                        clicked => { root.previous-measure-clicked(); }
+                    }
+                    BigButton {
+                        text: "Measure ▶";
+                        enabled: root.can-navigate;
+                        clicked => { root.next-measure-clicked(); }
+                    }
+                    BigButton {
+                        text: "Restart";
+                        enabled: root.can-start;
+                        clicked => { root.restart-clicked(); }
+                    }
+                }
+            }
+            keys := FocusScope {
+                key-pressed(event) => {
+                    return root.key(event.text, event.modifiers.control) ? EventResult.accept : EventResult.reject;
+                }
+                Rectangle {
+                    background: #d4d4d8;
+                    view := ScrollView {
+                        property <length> left: max(0px, (self.visible-width - root.content-width) / 2);
+                        content-width: max(root.content-width, self.visible-width);
+                        content-height: root.content-height;
+                        changed content-y => { root.viewport-changed(); }
+
+                        for page in root.pages: Rectangle {
+                            x: view.left + page.x;
+                            y: page.y;
+                            width: page.width;
+                            height: page.height;
+                            background: white;
+                            drop-shadow-blur: 4px;
+                            drop-shadow-color: #00000040;
+                        }
+                        for tile in root.tiles: Image {
+                            x: view.left + tile.x;
+                            y: tile.y;
+                            width: tile.width;
+                            height: tile.height;
+                            source: tile.image;
+                            image-fit: fill;
+                        }
+                        if root.cursor-visible: Rectangle {
+                            x: view.left + root.cursor-x;
+                            y: root.cursor-y;
+                            width: root.cursor-width;
+                            height: root.cursor-height;
+                            // OSMD's default cursor colour, #33e02f at half opacity
+                            background: #33e02f80;
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                background: #2d2d2d;
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    spacing: 24px;
+                    min-height: 44px;
+                    Text {
+                        text: root.midi-text;
+                        color: #a1a1aa;
+                        font-size: 18px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: root.position-text;
+                        color: #e4e4e7;
+                        font-size: 18px;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: root.state-text;
+                        color: #e4e4e7;
+                        font-size: 18px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 2;
+                    }
+                    Text {
+                        text: root.result-text;
+                        color: root.result-wrong ? #f87171 : #4ade80;
+                        font-size: 18px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        horizontal-alignment: right;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                }
+            }
+        }
+
+        if root.goto-visible: Rectangle {
+            background: #00000099;
+            TouchArea {
+                clicked => {
+                    root.goto-visible = false;
+                    root.refocus();
+                }
+            }
+            Rectangle {
+                width: min(420px, parent.width - 32px);
+                height: 160px;
+                border-radius: 10px;
+                background: #2d2d2d;
+                FocusScope {
+                    key-pressed(event) => {
+                        if event.text == Key.Escape {
+                            root.goto-visible = false;
+                            root.refocus();
+                            return accept;
+                        }
+                        return reject;
+                    }
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 14px;
+                        Text {
+                            text: "Go to measure (1–" + root.measure-count + ")";
+                            color: #e4e4e7;
+                            font-size: 20px;
+                        }
+                        input := LineEdit {
+                            font-size: 22px;
+                            input-type: number;
+                            accepted(text) => {
+                                root.goto-visible = false;
+                                root.goto-accepted(text);
+                                root.refocus();
+                            }
+                            init => { self.focus(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+const RESIZE_DEBOUNCE: Duration = Duration::from_millis(250);
+const MIDI_POLL: Duration = Duration::from_secs(1);
+
+/// The window, the controller behind it, and the page images.
+pub struct App {
+    me: Weak<App>,
+    pub ui: MainWindow,
+    pub controller: RefCell<Controller>,
+    pages: RefCell<Option<PageTiles>>,
+    page_model: Rc<VecModel<PageData>>,
+    tile_model: Rc<VecModel<TileData>>,
+    sink: MidiSink,
+    midi: RefCell<Option<MidiManager<MidirBackend>>>,
+    resize: Timer,
+    clock_timer: Timer,
+    midi_timer: Timer,
+}
+
+thread_local! {
+    static CURRENT: RefCell<Weak<App>> = const { RefCell::new(Weak::new()) };
+}
+
+/// The app on this (the UI) thread, for work posted from other threads.
+pub fn current() -> Option<Rc<App>> {
+    CURRENT.with(|c| c.borrow().upgrade())
+}
+
+impl App {
+    /// `sink` is where MIDI messages arrive; whoever pushes into it must get [`App::pump`] called
+    /// on the UI thread (the real app posts it with `slint::invoke_from_event_loop`).
+    pub fn new(ui: MainWindow, controller: Controller, sink: MidiSink) -> Rc<App> {
+        let app = Rc::new_cyclic(|me| App {
+            me: me.clone(),
+            ui,
+            controller: RefCell::new(controller),
+            pages: RefCell::new(None),
+            page_model: Rc::new(VecModel::default()),
+            tile_model: Rc::new(VecModel::default()),
+            sink,
+            midi: RefCell::new(None),
+            resize: Timer::default(),
+            clock_timer: Timer::default(),
+            midi_timer: Timer::default(),
+        });
+        CURRENT.with(|c| *c.borrow_mut() = app.me.clone());
+        app.ui.set_pages(ModelRc::from(app.page_model.clone()));
+        app.ui.set_tiles(ModelRc::from(app.tile_model.clone()));
+        app.ui.set_midi_text("MIDI: off".into());
+
+        let w = app.me.clone();
+        app.ui.on_key(move |text: slint::SharedString, ctrl: bool| w.upgrade().is_some_and(|app| app.key(&text, ctrl)));
+        let w = app.me.clone();
+        app.ui.on_open_clicked(move || {
+            if let Some(app) = w.upgrade() {
+                app.open_dialog();
+            }
+        });
+        let wire = |action| {
+            let w = app.me.clone();
+            move || {
+                if let Some(app) = w.upgrade() {
+                    app.action(action);
+                }
+            }
+        };
+        app.ui.on_start_clicked(wire(Action::StartStop));
+        app.ui.on_previous_measure_clicked(wire(Action::PreviousMeasure));
+        app.ui.on_next_measure_clicked(wire(Action::NextMeasure));
+        app.ui.on_restart_clicked(wire(Action::Restart));
+        let w = app.me.clone();
+        app.ui.on_goto_accepted(move |text| {
+            if let Some(app) = w.upgrade()
+                && let Ok(n) = text.trim().parse::<usize>()
+            {
+                app.action(Action::GoToMeasure(n));
+            }
+        });
+        let w = app.me.clone();
+        app.ui.on_viewport_changed(move || {
+            if let Some(app) = w.upgrade() {
+                app.refresh_tiles();
+            }
+        });
+        let w = app.me.clone();
+        app.ui.on_geometry_changed(move || {
+            if let Some(app) = w.upgrade() {
+                app.geometry_changed();
+            }
+        });
+        app.sync();
+        app
+    }
+
+    /// Starts polling MIDI ports (once now, then every second).
+    pub fn start_midi(&self, wanted: Option<String>) {
+        *self.midi.borrow_mut() = Some(MidiManager::new(MidirBackend::new("piano-practice"), self.sink.clone(), wanted));
+        self.poll_midi();
+        let w = self.me.clone();
+        self.midi_timer.start(TimerMode::Repeated, MIDI_POLL, move || {
+            if let Some(app) = w.upgrade() {
+                app.poll_midi();
+            }
+        });
+    }
+
+    fn poll_midi(&self) {
+        let mut midi = self.midi.borrow_mut();
+        let Some(m) = midi.as_mut() else { return };
+        for line in m.poll() {
+            debug_log::line(&line);
+        }
+        self.ui.set_midi_text(m.status().into());
+    }
+
+    pub fn sink(&self) -> &MidiSink {
+        &self.sink
+    }
+
+    /// Opens a score laid out for the window's width.
+    pub fn open(&self, path: &std::path::Path) {
+        let width = container_width_for(self.ui.get_visible_width() as f64);
+        let loaded = self.controller.borrow_mut().load(path, width).is_ok();
+        if loaded {
+            let c = self.controller.borrow();
+            let l = c.loaded.as_ref().expect("just loaded");
+            self.ui.set_measure_count(l.measure_starts.len() as i32);
+            *self.pages.borrow_mut() = Some(PageTiles::new(l.score(), self.ui.get_scale_factor() as f64));
+            drop(c);
+            self.ui.set_viewport_y(0.0);
+            self.sync_layout();
+        }
+        self.sync();
+    }
+
+    /// The file dialog runs on its own thread (the XDG portal on Linux, the common dialog on
+    /// Windows); the chosen file comes back to the UI thread.
+    pub fn open_dialog(&self) {
+        let dir = self.controller.borrow().loaded.as_ref().and_then(|l| l.path.parent().map(PathBuf::from));
+        debug_log::line("[app] Opening file dialog...");
+        std::thread::spawn(move || {
+            let mut dialog = rfd::FileDialog::new()
+                .set_title("Open MusicXML")
+                .add_filter("MusicXML", &["musicxml", "xml", "mxl"]);
+            if let Some(dir) = dir {
+                dialog = dialog.set_directory(dir);
+            }
+            let picked = dialog.pick_file();
+            let _ = slint::invoke_from_event_loop(move || match picked {
+                Some(path) => {
+                    if let Some(app) = current() {
+                        app.open(&path);
+                    }
+                }
+                None => debug_log::line("[app] File dialog canceled"),
+            });
+        });
+    }
+
+    pub fn action(&self, action: Action) {
+        self.controller.borrow_mut().action(action);
+        self.sync();
+    }
+
+    /// Keys as in the TS app: j/k one position, J/K one measure, Ctrl+G go to (a measure here,
+    /// a position in TS), plus Space start/stop and Ctrl+O open. False when not bound.
+    pub fn key(&self, text: &str, ctrl: bool) -> bool {
+        let action = match (text, ctrl) {
+            ("o" | "O" | "\u{f}", true) => {
+                self.open_dialog();
+                return true;
+            }
+            ("g" | "G" | "\u{7}", true) => {
+                if self.controller.borrow().loaded.is_some() {
+                    self.ui.set_goto_visible(true);
+                }
+                return true;
+            }
+            (_, true) => return false,
+            (" ", _) => Action::StartStop,
+            ("j", _) => Action::PreviousPosition,
+            ("k", _) => Action::NextPosition,
+            ("J", _) => Action::PreviousMeasure,
+            ("K", _) => Action::NextMeasure,
+            _ => return false,
+        };
+        self.action(action);
+        true
+    }
+
+    /// Takes queued MIDI messages and due timers to the controller, then updates the window.
+    pub fn pump(&self) {
+        let messages = self.sink.drain();
+        {
+            let mut c = self.controller.borrow_mut();
+            for m in &messages {
+                c.midi(m);
+            }
+            c.fire_timers();
+        }
+        self.sync();
+    }
+
+    /// Brings the window up to date with the controller: pages drawn again, cursor, scroll,
+    /// texts, and the clock timer.
+    pub fn sync(&self) {
+        let changes = self.controller.borrow_mut().take_changes();
+        if let Some(pages) = self.pages.borrow_mut().as_mut() {
+            for &p in &changes.dirty_pages {
+                pages.invalidate_page(p);
+            }
+        }
+        self.sync_cursor();
+        if changes.scroll {
+            self.scroll_cursor_into_view();
+        }
+        self.refresh_tiles();
+        let v = self.controller.borrow().view();
+        self.ui.set_window_title(v.title.into());
+        self.ui.set_start_label(v.start_label.into());
+        self.ui.set_can_start(v.can_start);
+        self.ui.set_can_navigate(v.can_navigate);
+        self.ui.set_position_text(v.position.into());
+        self.ui.set_state_text(v.state.into());
+        self.ui.set_result_text(v.result.into());
+        self.ui.set_result_wrong(v.result_is_wrong);
+        self.schedule_clock();
+    }
+
+    fn schedule_clock(&self) {
+        let Some(due) = self.controller.borrow().next_timer_in() else {
+            self.clock_timer.stop();
+            return;
+        };
+        let w = self.me.clone();
+        self.clock_timer.start(TimerMode::SingleShot, due, move || {
+            if let Some(app) = w.upgrade() {
+                app.pump();
+            }
+        });
+    }
+
+    fn view(&self) -> (f64, f64) {
+        (-self.ui.get_viewport_y() as f64, self.ui.get_visible_height() as f64)
+    }
+
+    fn sync_layout(&self) {
+        let c = self.controller.borrow();
+        let pages = self.pages.borrow();
+        let (Some(l), Some(p)) = (c.loaded.as_ref(), pages.as_ref()) else { return };
+        let (width, height) = p.content_size();
+        self.ui.set_content_width(width as f32);
+        self.ui.set_content_height(height as f32);
+        let rects: Vec<PageData> = p
+            .page_rects(l.score())
+            .iter()
+            .map(|r| PageData { x: r.x as f32, y: r.y as f32, width: r.width as f32, height: r.height as f32 })
+            .collect();
+        self.page_model.set_vec(rects);
+        self.tile_model.set_vec((0..p.tiles().len()).map(|i| tile_data(p, i)).collect::<Vec<_>>());
+    }
+
+    fn cursor_rect(&self) -> Option<pauta::score::Rect> {
+        let c = self.controller.borrow();
+        let pages = self.pages.borrow();
+        pages.as_ref()?.cursor_rect(c.loaded.as_ref()?.score())
+    }
+
+    fn sync_cursor(&self) {
+        let rect = self.cursor_rect();
+        self.ui.set_cursor_visible(rect.is_some());
+        if let Some(r) = rect {
+            self.ui.set_cursor_x(r.x as f32);
+            self.ui.set_cursor_y(r.y as f32);
+            self.ui.set_cursor_width(r.width as f32);
+            self.ui.set_cursor_height(r.height as f32);
+        }
+    }
+
+    pub fn scroll_cursor_into_view(&self) {
+        let (top, height) = self.view();
+        let Some(cursor) = self.cursor_rect() else { return };
+        let content = self.pages.borrow().as_ref().map_or(0.0, |p| p.content_size().1);
+        if let Some(target) = scroll_target(top, height, content, cursor.y) {
+            self.ui.set_viewport_y(-target as f32);
+        }
+    }
+
+    /// Draws the tiles the viewport needs and hands changed images to the window.
+    pub fn refresh_tiles(&self) {
+        let (top, height) = self.view();
+        let mut c = self.controller.borrow_mut();
+        let mut pages = self.pages.borrow_mut();
+        let (Some(l), Some(p)) = (c.loaded.as_mut(), pages.as_mut()) else { return };
+        let changed = match p.ensure_tiles(l.score_mut(), top, height) {
+            Ok(changed) => changed,
+            Err(e) => {
+                debug_log::line(&format!("[app] Error: drawing failed: {e}"));
+                return;
+            }
+        };
+        for i in changed {
+            if i < self.tile_model.row_count() {
+                self.tile_model.set_row_data(i, tile_data(p, i));
+            }
+        }
+    }
+
+    fn geometry_changed(&self) {
+        let scale = self.ui.get_scale_factor() as f64;
+        let rescaled = {
+            let c = self.controller.borrow();
+            let mut pages = self.pages.borrow_mut();
+            match (c.loaded.as_ref(), pages.as_mut()) {
+                (Some(l), Some(p)) => p.set_scale(l.score(), scale),
+                _ => false,
+            }
+        };
+        if rescaled {
+            self.sync_layout();
+            self.refresh_tiles();
+        }
+        let w = self.me.clone();
+        self.resize.start(TimerMode::SingleShot, RESIZE_DEBOUNCE, move || {
+            if let Some(app) = w.upgrade() {
+                app.relayout();
+            }
+        });
+    }
+
+    /// Lays the score out again for the viewport's width, if it changed.
+    pub fn relayout(&self) {
+        let width = container_width_for(self.ui.get_visible_width() as f64);
+        let unchanged = self
+            .controller
+            .borrow()
+            .loaded
+            .as_ref()
+            .is_none_or(|l| (l.score().page_size(0).map_or(0.0, |s| s.0) - width).abs() < 0.5);
+        if unchanged {
+            return;
+        }
+        let result = self.controller.borrow_mut().relayout(width);
+        if let Err(e) = result {
+            debug_log::line(&format!("[app] Error: layout failed: {e}"));
+            return;
+        }
+        {
+            let c = self.controller.borrow();
+            if let (Some(l), Some(p)) = (c.loaded.as_ref(), self.pages.borrow_mut().as_mut()) {
+                p.layout(l.score());
+            }
+        }
+        self.sync_layout();
+        self.sync_cursor();
+        self.scroll_cursor_into_view();
+        self.refresh_tiles();
+    }
+}
+
+fn tile_data(p: &PageTiles, i: usize) -> TileData {
+    let r = p.tile_rect(i);
+    let image = p.tiles()[i].image.clone().map(Image::from_rgba8).unwrap_or_default();
+    TileData { x: r.x as f32, y: r.y as f32, width: r.width as f32, height: r.height as f32, image }
+}
