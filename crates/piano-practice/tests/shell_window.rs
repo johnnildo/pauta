@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use piano_practice::app::{App, MainWindow};
 use piano_practice::clock::RealClock;
 use piano_practice::controller::Controller;
+use piano_practice::library::Library;
 use piano_practice::midi::MidiSink;
 use piano_practice::practice_session::{PracticeStatus, SessionOptions};
 use pauta_viewer::headless::HeadlessWindow;
@@ -57,7 +58,8 @@ fn the_window_follows_the_playing() {
     let options = SessionOptions { chord_debounce_ms: 30.0, ..SessionOptions::default() };
     let controller = Controller::new(Rc::new(RealClock::new()), options);
     let sink = MidiSink::new(|| {});
-    let app = App::new(ui, controller, sink.clone());
+    let library = Library::new(std::env::temp_dir().join("piano-practice-tests-no-library"));
+    let app = App::new(ui, controller, sink.clone(), library);
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/test-score.musicxml");
     app.open(&path);
     assert_eq!(app.ui.get_window_title(), "test-score.musicxml — Piano Practice");

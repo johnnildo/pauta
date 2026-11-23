@@ -84,6 +84,16 @@ reusable where needed). GPL-3.0-only, like pauta-viewer, because of Slint.
      keeps `[perf] UI busy ...` per pump and `judged N ms after the last note` per window, to
      check on the piano PC. The software renderer pays about 65 µs a frame per mark (headless);
      a GPU renderer does not care.
+   - **Piece library** (João: no opening files directly; import pieces, then choose one): the
+     window starts on the library (`library.rs`, `dirs::data_dir()/piano-practice/library/`,
+     the folder injectable): big touch rows with title (`work-title`, else `movement-title`,
+     else the file name) and composer (`creator type="composer"`), sorted by composer then
+     title; Import picks one or more .musicxml/.xml/.mxl files (rfd, on its own thread with
+     the import), loads each with pauta before copying it, reports files that do not load and
+     skips duplicates (same content); Remove asks in a confirm box. The practice view's
+     Library button stops practising and goes back; Open and Ctrl+O are gone; `SCORE` on the
+     command line still opens a file (development). Tests: `library.rs`, `library_window.rs`
+     (headless, PNGs `library-portrait.png`, `library-remove.png`).
    - The nocturne tests (`pauta_adapter.rs` `nocturne`, shell `the_nocturne_...`) read
      `~/Documents/piano-scores/library/chopin-nocturne-op9-no2.musicxml` (or
      `$PIANO_PRACTICE_NOCTURNE`) and skip without it: it is a MuseScore user's score, not in

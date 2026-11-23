@@ -117,7 +117,7 @@ impl Controller {
             clock,
             options,
             loaded: None,
-            message: "Open a score to practice (Ctrl+O)".to_string(),
+            message: "Choose a piece in the library".to_string(),
             result: String::new(),
             result_is_wrong: false,
             last_correct: 0,
@@ -171,6 +171,13 @@ impl Controller {
                 self.result_is_wrong = true;
                 Err(e)
             }
+        }
+    }
+
+    /// Stops practising, if practising.
+    pub fn stop(&mut self) {
+        if self.status() == Some(PracticeStatus::Waiting) {
+            self.action(Action::StartStop);
         }
     }
 

@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use piano_practice::app::{App, MainWindow};
 use piano_practice::clock::RealClock;
 use piano_practice::controller::Controller;
+use piano_practice::library::Library;
 use piano_practice::midi::MidiSink;
 use piano_practice::practice_session::{PracticeStatus, SessionOptions};
 use pauta_viewer::headless::HeadlessWindow;
@@ -45,7 +46,8 @@ fn ui_work_per_note_and_lag_to_the_cursor() {
     hw.show(&ui, 1080, 1920, 1.0).unwrap();
     let controller = Controller::new(Rc::new(RealClock::new()), SessionOptions::default());
     let sink = MidiSink::new(|| {});
-    let app = App::new(ui, controller, sink.clone());
+    let library = Library::new(std::env::temp_dir().join("piano-practice-tests-no-library"));
+    let app = App::new(ui, controller, sink.clone(), library);
     let path = score();
     println!("score: {}", path.display());
     app.open(&path);
