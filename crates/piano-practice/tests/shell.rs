@@ -478,7 +478,7 @@ fn tapping_a_bar_moves_the_cursor_there_stopped_or_practising() {
 }
 
 #[test]
-fn going_back_wipes_the_green_and_red_marks() {
+fn going_back_wipes_the_marks_from_the_new_position_on() {
     let mut r = rig("chords-score");
     let starts = r.loaded().measure_starts.clone();
     r.c.action(Action::StartStop);
@@ -495,6 +495,13 @@ fn going_back_wipes_the_green_and_red_marks() {
     // forward keeps the marks of the bars played
     r.c.action(Action::NextMeasure);
     assert!(r.c.marks().iter().any(|m| m.kind == MarkKind::Green));
+    let greens = |r: &Rig| r.c.marks().iter().filter(|m| m.kind == MarkKind::Green).count();
+    let all = greens(&r);
+    // back to the second bar: its notes go black, the first bar's stay green
     r.c.action(Action::PreviousMeasure);
-    assert_eq!(r.c.marks(), Vec::new(), "back: all black again");
+    let kept = greens(&r);
+    assert!(kept > 0 && kept < all, "{kept} of {all} kept");
+    assert!(r.c.marks().iter().all(|m| m.kind == MarkKind::Green), "no red left");
+    r.c.action(Action::TapBar(0));
+    assert_eq!(r.c.marks(), Vec::new(), "back to the first bar: all black");
 }

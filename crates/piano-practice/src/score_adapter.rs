@@ -34,4 +34,10 @@ pub trait ScoreAdapter {
 
     // --- Rendering ---
     fn render(&mut self);
+
+    /// Takes the colours off the notes at and after the cursor, keeping those before it. Not in
+    /// TS; by default all of them, as [`ScoreAdapter::render`].
+    fn clear_colours_from_cursor(&mut self) {
+        self.render();
+    }
 }

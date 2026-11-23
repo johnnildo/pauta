@@ -30,8 +30,9 @@ pub enum MarkKind {
 pub struct PautaScoreAdapter {
     score: Score,
     scroll_requested: bool,
-    /// Green heads by stave note id and head index.
-    greens: IndexMap<(String, usize), Mark>,
+    /// Green heads by stave note id and head index, with the cursor's enrolled timestamp when
+    /// they were greened.
+    greens: IndexMap<(String, usize), (Mark, f64)>,
     wrongs: IndexMap<i32, WrongNoteOverlay>,
     marks_changed: bool,
 }
@@ -79,7 +80,7 @@ impl PautaScoreAdapter {
             rect: Rect { x: (o.cx - o.rx) * zoom, y: (o.cy - o.ry) * zoom, width: 2.0 * o.rx * zoom, height: 2.0 * o.ry * zoom },
             kind: MarkKind::Wrong,
         });
-        self.greens.values().copied().chain(wrongs).collect()
+        self.greens.values().map(|&(m, _)| m).chain(wrongs).collect()
     }
 
     /// The wrong-note ellipses shown, in the order they were added.
@@ -97,6 +98,7 @@ impl PautaScoreAdapter {
     /// Greens (or with an empty colour, un-greens) the heads under the cursor that `keep` picks.
     fn colour_heads(&mut self, color: &str, keep: impl Fn(i32) -> bool) {
         let zoom = self.score.osmd().zoom;
+        let at = self.cursor_timestamp_beats();
         for b in self.score.note_boxes_at_cursor() {
             if !keep(b.midi_pitch) {
                 continue;
@@ -108,7 +110,7 @@ impl PautaScoreAdapter {
                 let h = b.head;
                 // a pixel more all round covers the slanted head's tips
                 let rect = Rect { x: h.x * zoom - 1.0, y: h.y * zoom - 1.0, width: h.width * zoom + 2.0, height: h.height * zoom + 2.0 };
-                self.greens.insert(key, Mark { page: b.page, rect, kind: MarkKind::Green });
+                self.greens.insert(key, (Mark { page: b.page, rect, kind: MarkKind::Green }, at));
             }
             self.marks_changed = true;
         }
@@ -233,6 +235,16 @@ impl ScoreAdapter for PautaScoreAdapter {
     fn render(&mut self) {
         if !self.greens.is_empty() || !self.wrongs.is_empty() {
             self.greens.clear();
+            self.wrongs.clear();
+            self.marks_changed = true;
+        }
+    }
+
+    fn clear_colours_from_cursor(&mut self) {
+        let from = self.cursor_timestamp_beats() - 1e-9;
+        let before = self.greens.len();
+        self.greens.retain(|_, &mut (_, at)| at < from);
+        if self.greens.len() != before || !self.wrongs.is_empty() {
             self.wrongs.clear();
             self.marks_changed = true;
         }

@@ -355,8 +355,7 @@ impl<S: ScoreAdapter> PracticeSession<S> {
         self.log(format!("Loop pass {pass} done ({wrong} wrong), back to position {}", range.start + 1));
         self.wrapped = true;
         self.wrapping = true;
-        // a new pass starts clean, as Start does: the last pass's green notes go
-        self.score.render();
+        // a new pass starts clean: jump_to takes the loop's green notes off
         self.jump_to(range.start);
         self.wrapping = false;
     }
@@ -470,7 +469,8 @@ impl<S: ScoreAdapter> PracticeSession<S> {
 
     /// Moves the cursor to `position` (TS `jumpTo`; callers clamp below 0 themselves). While
     /// stopped it only moves the cursor; a completed session becomes idle, to start from there.
-    /// Going back clears every green note and red mark, so the bars to replay are black again.
+    /// Going back takes the green and red marks off from the new position on, so the notes to
+    /// replay are black again; the ones before it stay green.
     pub fn jump_to(&mut self, position: usize) {
         // DIVERGENCE: TS returns unless practising.
         if self.status == PracticeStatus::Complete {
@@ -478,9 +478,9 @@ impl<S: ScoreAdapter> PracticeSession<S> {
         }
         let back = position < self.current_position;
         self.walk_to(position);
-        if back && !self.wrapping {
-            // DIVERGENCE: TS keeps the colours; João wants them wiped (23-Nov-2026)
-            self.score.render();
+        if back {
+            // DIVERGENCE: TS keeps the colours; João wants the replayed ones wiped (23-Nov-2026)
+            self.score.clear_colours_from_cursor();
         }
 
         // DIVERGENCE (bug 14): TS keeps the open chord window, so notes played just before the
