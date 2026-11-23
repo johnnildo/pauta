@@ -1,26 +1,15 @@
-//! The viewer's state, without the window: the score, the cursor position, and the page images.
-//!
-//! Pages are stacked vertically in one document (logical px) with [`GAP`] around them. Each page
-//! image is cut into tiles of [`TILE_PX`] device pixels: piano-practice's pages are endless (one
-//! page as tall as the score, 40k px for the long samples), which at scale 2 would be one 800 MB
-//! image, beyond GPU texture limits. Tiles are drawn only near the viewport, dropped far from it,
-//! and drawn again only when their page changed (colours, overlays). The cursor is not part of
-//! the images; the window draws it over them, as OSMD puts its cursor `<img>` over the SVG.
+//! The viewer's state, without the window: the score, the cursor position, and the page images
+//! ([`PageTiles`]).
 
 use std::collections::BTreeSet;
 
 use pauta::score::{NoteInfo, Rect, Score, ScoreOptions};
-use slint::{Rgba8Pixel, SharedPixelBuffer};
 
-use crate::tiles::{TileFan, pixel_size};
+pub use crate::pages::{GAP, MIN_CONTAINER_WIDTH, PageTiles, TILE_PX, Tile, container_width_for, scroll_target};
+#[cfg(test)]
+use crate::tiles::pixel_size;
 
-/// Space around and between pages, logical px.
-pub const GAP: f64 = 16.0;
-/// Tile height in device pixels.
-pub const TILE_PX: u32 = 1024;
 pub const GREEN: &str = "#22c55e";
-/// The narrowest layout width the window asks for, px.
-pub const MIN_CONTAINER_WIDTH: f64 = 300.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
@@ -50,52 +39,18 @@ impl Key {
     }
 }
 
-/// A slice of a page image.
-pub struct Tile {
-    pub page: usize,
-    /// Top edge in page px.
-    pub top: f64,
-    pub width_px: u32,
-    pub height_px: u32,
-    pub image: Option<SharedPixelBuffer<Rgba8Pixel>>,
-}
-
 pub struct Viewer {
     score: Score,
     container_width: f64,
-    scale: f64,
     /// Cursor steps from the start, to put the cursor back after a new layout.
     steps: usize,
-    page_tops: Vec<f64>,
-    content_width: f64,
-    content_height: f64,
-    tiles: Vec<Tile>,
-    /// Tiles whose image changed since the window last asked.
-    changed: BTreeSet<usize>,
+    pages: PageTiles,
     /// Pages with colours or overlays.
     decorated: BTreeSet<usize>,
-    page_draws: Vec<usize>,
-}
-
-/// TS `scrollCursorIntoView` (piano-practice's `osmd-score-adapter.ts`): when the cursor's top is
-/// in the bottom quarter of the viewport or above it, the scroll position that puts it 100 px
-/// below the top edge, clamped to the content.
-pub fn scroll_target(view_top: f64, view_height: f64, content_height: f64, cursor_top: f64) -> Option<f64> {
-    let rel = cursor_top - view_top;
-    if rel > view_height * 0.75 || rel < 0.0 {
-        Some((cursor_top - 100.0).min(content_height - view_height).max(0.0))
-    } else {
-        None
-    }
-}
-
-/// The layout width for a viewport `visible_width` logical px wide.
-pub fn container_width_for(visible_width: f64) -> f64 {
-    (visible_width - 2.0 * GAP).floor().max(MIN_CONTAINER_WIDTH)
 }
 
 /// Black keys are spelt with flats in flat keys, as [`pauta::score::midi_to_visual_diatonic`] does.
-fn note_name(midi: i32, flats: bool) -> String {
+pub fn note_name(midi: i32, flats: bool) -> String {
     const SHARPS: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
     const FLATS: [&str; 12] = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
     let names = if flats { &FLATS } else { &SHARPS };
@@ -126,21 +81,8 @@ impl Viewer {
         let mut score = Score::load(bytes, options)?;
         score.cursor_show();
         score.cursor_reset();
-        let mut viewer = Viewer {
-            score,
-            container_width: options.container_width,
-            scale,
-            steps: 0,
-            page_tops: Vec::new(),
-            content_width: 0.0,
-            content_height: 0.0,
-            tiles: Vec::new(),
-            changed: BTreeSet::new(),
-            decorated: BTreeSet::new(),
-            page_draws: Vec::new(),
-        };
-        viewer.layout();
-        Ok(viewer)
+        let pages = PageTiles::new(&score, scale);
+        Ok(Viewer { score, container_width: options.container_width, steps: 0, pages, decorated: BTreeSet::new() })
     }
 
     pub fn score(&self) -> &Score {
@@ -148,7 +90,7 @@ impl Viewer {
     }
 
     pub fn scale(&self) -> f64 {
-        self.scale
+        self.pages.scale()
     }
 
     pub fn container_width(&self) -> f64 {
@@ -160,117 +102,31 @@ impl Viewer {
     }
 
     pub fn content_size(&self) -> (f64, f64) {
-        (self.content_width, self.content_height)
+        self.pages.content_size()
     }
 
     pub fn tiles(&self) -> &[Tile] {
-        &self.tiles
+        self.pages.tiles()
     }
 
     /// Where a tile sits in the document: x, y, width, height in logical px.
     pub fn tile_rect(&self, i: usize) -> Rect {
-        let t = &self.tiles[i];
-        Rect {
-            x: GAP,
-            y: self.page_tops[t.page] + t.top,
-            width: t.width_px as f64 / self.scale,
-            height: t.height_px as f64 / self.scale,
-        }
+        self.pages.tile_rect(i)
     }
 
     /// Where each page sits in the document.
     pub fn page_rects(&self) -> Vec<Rect> {
-        (0..self.page_tops.len())
-            .map(|p| {
-                let (width, height) = self.score.page_size(p).expect("laid-out page");
-                Rect { x: GAP, y: self.page_tops[p], width, height }
-            })
-            .collect()
+        self.pages.page_rects(&self.score)
     }
 
     /// How many times each page has been drawn into tiles.
     pub fn page_draws(&self) -> &[usize] {
-        &self.page_draws
+        self.pages.page_draws()
     }
 
-    fn layout(&mut self) {
-        self.page_tops.clear();
-        self.tiles.clear();
-        self.changed.clear();
-        let mut y = GAP;
-        let mut width: f64 = 0.0;
-        for page in 0..self.score.page_count() {
-            let (w, h) = self.score.page_size(page).expect("laid-out page");
-            self.page_tops.push(y);
-            let (width_px, height_px) = pixel_size(w, h, self.scale);
-            let mut top_px = 0;
-            while top_px < height_px {
-                let tile_px = TILE_PX.min(height_px - top_px);
-                self.tiles.push(Tile {
-                    page,
-                    top: top_px as f64 / self.scale,
-                    width_px,
-                    height_px: tile_px,
-                    image: None,
-                });
-                top_px += tile_px;
-            }
-            y += h + GAP;
-            width = width.max(w);
-        }
-        self.content_width = width + 2.0 * GAP;
-        self.content_height = y;
-        self.page_draws = vec![0; self.page_tops.len()];
-    }
-
-    /// Draws the missing tiles near the viewport (document y `view_top`, `view_height` tall) and
-    /// drops the images of tiles far from it. Returns the tiles whose image changed since the last
-    /// call, including those dropped by an invalidation.
+    /// See [`PageTiles::ensure_tiles`].
     pub fn ensure_tiles(&mut self, view_top: f64, view_height: f64) -> Result<Vec<usize>, String> {
-        let near = (view_top - view_height * 0.5, view_top + view_height * 1.5);
-        let keep = (view_top - view_height * 2.0, view_top + view_height * 3.0);
-        let mut wanted: Vec<Vec<usize>> = vec![Vec::new(); self.page_tops.len()];
-        for i in 0..self.tiles.len() {
-            let r = self.tile_rect(i);
-            let overlaps = |(a, b): (f64, f64)| r.y < b && r.y + r.height > a;
-            if self.tiles[i].image.is_none() {
-                if overlaps(near) {
-                    wanted[self.tiles[i].page].push(i);
-                }
-            } else if !overlaps(keep) {
-                self.tiles[i].image = None;
-                self.changed.insert(i);
-            }
-        }
-        for (page, tiles) in wanted.into_iter().enumerate() {
-            if !tiles.is_empty() {
-                self.draw_tiles(page, &tiles)?;
-            }
-        }
-        Ok(std::mem::take(&mut self.changed).into_iter().collect())
-    }
-
-    fn draw_tiles(&mut self, page: usize, tiles: &[usize]) -> Result<(), String> {
-        let mut fan = TileFan::new(self.scale);
-        for &i in tiles {
-            let t = &self.tiles[i];
-            fan.add_tile(t.top, t.width_px, t.height_px);
-        }
-        self.score.draw_page(page, &mut fan)?;
-        self.page_draws[page] += 1;
-        for (&i, image) in tiles.iter().zip(fan.finish()) {
-            self.tiles[i].image = Some(image);
-            self.changed.insert(i);
-        }
-        Ok(())
-    }
-
-    fn invalidate_page(&mut self, page: usize) {
-        for (i, t) in self.tiles.iter_mut().enumerate() {
-            if t.page == page && t.image.take().is_some() {
-                self.changed.insert(i);
-            }
-        }
+        self.pages.ensure_tiles(&mut self.score, view_top, view_height)
     }
 
     /// Applies a key. Returns whether the cursor moved; pages it changed lose their tiles, which
@@ -302,7 +158,7 @@ impl Viewer {
                 self.score.color_notes_at_cursor(GREEN);
                 for page in pages {
                     self.decorated.insert(page);
-                    self.invalidate_page(page);
+                    self.pages.invalidate_page(page);
                 }
                 false
             }
@@ -313,7 +169,7 @@ impl Viewer {
                 let page = self.score.wrong_note_overlays().find(|o| o.midi_pitch == top + 1).map(|o| o.page);
                 if let Some(page) = page {
                     self.decorated.insert(page);
-                    self.invalidate_page(page);
+                    self.pages.invalidate_page(page);
                 }
                 false
             }
@@ -321,7 +177,7 @@ impl Viewer {
                 self.score.clear_colors();
                 self.score.remove_all_wrong_note_overlays();
                 for page in std::mem::take(&mut self.decorated) {
-                    self.invalidate_page(page);
+                    self.pages.invalidate_page(page);
                 }
                 false
             }
@@ -330,12 +186,7 @@ impl Viewer {
 
     /// Changes the device pixels per logical px. Every tile is dropped.
     pub fn set_scale(&mut self, scale: f64) -> bool {
-        if (scale - self.scale).abs() < 1e-6 || scale <= 0.0 {
-            return false;
-        }
-        self.scale = scale;
-        self.layout();
-        true
+        self.pages.set_scale(&self.score, scale)
     }
 
     /// Lays the score out again for a new width and puts the cursor back. Colours and overlays
@@ -353,14 +204,13 @@ impl Viewer {
             self.score.cursor_next();
         }
         self.decorated.clear();
-        self.layout();
+        self.pages.layout(&self.score);
         Ok(true)
     }
 
     /// The cursor rectangle in the document.
     pub fn cursor_rect(&self) -> Option<Rect> {
-        let (page, r) = self.score.cursor_rect()?;
-        Some(Rect { x: GAP + r.x, y: self.page_tops.get(page)? + r.y, ..r })
+        self.pages.cursor_rect(&self.score)
     }
 
     pub fn status(&self) -> String {

@@ -7,5 +7,6 @@
 
 pub mod app;
 pub mod headless;
+pub mod pages;
 pub mod tiles;
 pub mod viewer;
