@@ -15,7 +15,29 @@ use piano_practice::practice_session::{PracticeStatus, SessionOptions};
 const DEBOUNCE_MS: f64 = 30.0;
 
 fn fixture(name: &str) -> PathBuf {
+    let own = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fixtures/{name}.musicxml"));
+    if own.exists() {
+        return own;
+    }
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../../tests/fixtures/{name}.musicxml"))
+}
+
+/// João's nocturne (a MuseScore user's score, not in the repo): `$PIANO_PRACTICE_NOCTURNE` or
+/// `~/Documents/piano-scores/library/chopin-nocturne-op9-no2.musicxml`. `None` when missing.
+fn nocturne() -> Option<PathBuf> {
+    let path = std::env::var_os("PIANO_PRACTICE_NOCTURNE").map(PathBuf::from).or_else(|| {
+        dirs_home().map(|h| h.join("Documents/piano-scores/library/chopin-nocturne-op9-no2.musicxml"))
+    })?;
+    if path.exists() {
+        Some(path)
+    } else {
+        eprintln!("skipped: no nocturne at {}", path.display());
+        None
+    }
+}
+
+fn dirs_home() -> Option<PathBuf> {
+    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from)
 }
 
 struct Rig {
@@ -24,9 +46,13 @@ struct Rig {
 }
 
 fn rig(name: &str) -> Rig {
+    rig_at(&fixture(name))
+}
+
+fn rig_at(path: &std::path::Path) -> Rig {
     let options = SessionOptions { chord_debounce_ms: DEBOUNCE_MS, ..SessionOptions::default() };
     let mut c = Controller::new(Rc::new(RealClock::new()), options);
-    c.load(&fixture(name), 1200.0).expect("load");
+    c.load(path, 1200.0).expect("load");
     Rig { c, sink: MidiSink::new(|| {}) }
 }
 
@@ -75,6 +101,10 @@ impl Rig {
     fn expected(&self) -> Vec<i32> {
         self.session().expected_pitches.iter().copied().collect()
     }
+
+    fn loaded(&self) -> &piano_practice::controller::Loaded {
+        self.c.loaded.as_ref().unwrap()
+    }
 }
 
 /// Plays whatever each position expects, one chord window per step (ornament and grace steps
@@ -103,7 +133,8 @@ fn plays_each_fixture_to_the_end() {
         r.c.action(Action::StartStop);
         assert_eq!(r.c.status(), Some(PracticeStatus::Waiting));
         assert_eq!(r.c.view().start_label, "Stop");
-        assert!(r.c.view().position.starts_with("Measure 1 / "), "{:?}", r.c.view());
+        let first = r.loaded().measure_numbers[0];
+        assert!(r.c.view().position.starts_with(&format!("Measure {first} / ")), "{:?}", r.c.view());
         r.c.take_changes();
 
         let first = r.expected();
@@ -121,7 +152,7 @@ fn plays_each_fixture_to_the_end() {
         let v = r.c.view();
         assert!(v.result.starts_with("Complete! Correct: "), "{name}: {v:?}");
         assert_eq!(v.start_label, "Start");
-        let total = r.c.loaded.as_ref().unwrap().measure_starts.len();
+        let total = r.loaded().last_measure();
         assert_eq!(v.position, format!("Measure {total} / {total}"), "{name}");
     }
 }
@@ -174,15 +205,28 @@ fn notes_carry_the_time_they_were_played() {
 #[test]
 fn navigation_by_position_and_measure() {
     let mut r = rig("chords-score");
-    r.c.action(Action::NextMeasure);
-    assert_eq!(r.session().current_position, 0, "as TS, no navigation before Start");
-    r.c.action(Action::StartStop);
-    let starts = r.c.loaded.as_ref().unwrap().measure_starts.clone();
+    let starts = r.loaded().measure_starts.clone();
     assert!(starts.len() >= 3);
+    assert_eq!(r.loaded().measure_numbers[..3], [1, 2, 3]);
+    assert!(r.c.view().can_navigate, "the measure buttons work before Start");
+
+    // stopped: the cursor moves, nothing is judged
     r.c.action(Action::NextMeasure);
     assert_eq!(r.session().current_position, starts[1]);
-    assert_eq!(r.c.view().position, format!("Measure 2 / {}", starts.len()));
+    assert_eq!(r.c.status(), Some(PracticeStatus::Idle));
+    assert_eq!(r.c.view().position, format!("Measure 2 / {}", r.loaded().last_measure()));
     assert!(r.c.take_changes().scroll, "a jump scrolls the cursor into view");
+    let expected = r.expected();
+    r.chord(&expected);
+    r.settle();
+    r.release(&expected);
+    assert_eq!((r.session().current_position, r.session().correct_count), (starts[1], 0));
+
+    // Start from the cursor
+    r.c.action(Action::StartStop);
+    assert_eq!(r.c.status(), Some(PracticeStatus::Waiting));
+    assert_eq!(r.session().current_position, starts[1]);
+    assert!(r.c.view().can_navigate);
     r.c.action(Action::NextPosition);
     r.c.action(Action::PreviousPosition);
     assert_eq!(r.session().current_position, starts[1]);
@@ -192,18 +236,78 @@ fn navigation_by_position_and_measure() {
     assert_eq!(r.session().current_position, starts[2]);
     r.c.action(Action::GoToMeasure(99));
     assert_eq!(r.session().current_position, *starts.last().unwrap());
+
+    // play a position, stop: the cursor stays and Start resumes there with the counts reset
+    r.c.action(Action::GoToMeasure(2));
+    let expected = r.expected();
+    r.chord(&expected);
+    r.settle();
+    r.release(&expected);
+    let resume = r.session().current_position;
+    assert!(resume > starts[1] && r.session().correct_count == 1);
+    r.c.action(Action::StartStop);
+    assert_eq!((r.c.status(), r.session().current_position), (Some(PracticeStatus::Idle), resume));
+    assert_eq!(r.c.view().start_label, "Start");
+    r.c.action(Action::NextPosition);
+    r.c.action(Action::PreviousPosition);
+    r.c.action(Action::StartStop);
+    assert_eq!(r.c.status(), Some(PracticeStatus::Waiting));
+    assert_eq!((r.session().current_position, r.session().correct_count), (resume, 0));
+
+    // Restart goes back to the beginning
     r.c.action(Action::Restart);
     assert_eq!((r.session().current_position, r.session().correct_count), (0, 0));
+    assert_eq!(r.c.status(), Some(PracticeStatus::Waiting));
+
+    // after completing, Start begins again from the beginning
+    r.c.action(Action::GoToMeasure(99));
+    play_through(&mut r);
+    assert_eq!(r.c.status(), Some(PracticeStatus::Complete));
+    r.c.action(Action::StartStop);
+    assert_eq!((r.c.status(), r.session().current_position), (Some(PracticeStatus::Waiting), 0));
     r.c.action(Action::StartStop);
     assert_eq!(r.c.status(), Some(PracticeStatus::Idle));
-    assert_eq!(r.c.view().start_label, "Start");
+}
+
+#[test]
+fn measures_are_numbered_as_printed_with_a_pickup() {
+    let mut r = rig("pickup-score");
+    assert_eq!(r.loaded().measure_starts, [0, 1, 5, 6]);
+    assert_eq!(r.loaded().measure_numbers, [0, 1, 2, 3]);
+    assert_eq!(r.c.view().position, "Measure 0 / 3", "the pickup is measure 0, the total the last number");
+    r.c.action(Action::GoToMeasure(2));
+    assert_eq!(r.session().current_position, 5);
+    assert_eq!(r.c.view().position, "Measure 2 / 3");
+    r.c.action(Action::GoToMeasure(0));
+    assert_eq!(r.session().current_position, 0);
+    r.c.action(Action::GoToMeasure(7));
+    assert_eq!(r.session().current_position, 6, "past the last measure: the last");
+    r.c.action(Action::PreviousPosition);
+    assert_eq!(r.c.view().position, "Measure 2 / 3");
+}
+
+#[test]
+fn the_nocturne_is_numbered_from_its_pickup() {
+    let Some(path) = nocturne() else { return };
+    let mut r = rig_at(&path);
+    let l = r.loaded();
+    assert_eq!(l.measure_numbers[0], 0, "the Bb4 pickup");
+    let last = l.last_measure();
+    assert_eq!(last, *l.measure_numbers.iter().max().unwrap());
+    let first: Vec<i32> = r.loaded().score().notes_at_cursor().iter().filter(|n| !n.is_rest).map(|n| n.midi_pitch).collect();
+    assert_eq!(first, [70], "Bb4");
+    assert_eq!(r.c.view().position, format!("Measure 0 / {last}"));
+    r.c.action(Action::GoToMeasure(7));
+    assert_eq!(r.c.view().position, format!("Measure 7 / {last}"));
+    let notes = r.loaded().score().notes_at_cursor();
+    assert!(notes.iter().any(|n| n.midi_pitch == 77 && !n.is_grace), "measure 7 starts with the F5: {notes:?}");
 }
 
 #[test]
 fn a_new_layout_keeps_the_position_and_the_green_notes() {
     let mut r = rig("chords-score");
     r.c.action(Action::StartStop);
-    let starts = r.c.loaded.as_ref().unwrap().measure_starts.clone();
+    let starts = r.loaded().measure_starts.clone();
     r.c.action(Action::GoToMeasure(2));
     let expected = r.expected();
     assert!(expected.len() >= 2, "a chord: {expected:?}");

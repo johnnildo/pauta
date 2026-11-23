@@ -322,3 +322,78 @@ mod ties_score {
         assert_eq!(h.counts(), (3, 0));
     }
 }
+
+/// João's nocturne, repaired on 22-Nov-2026 with trill marks on the F5s of MusicXML measures 7, 15
+/// and 23. A MuseScore user's score, so not in the repo: `$PIANO_PRACTICE_NOCTURNE` or
+/// `~/Documents/piano-scores/library/chopin-nocturne-op9-no2.musicxml`; skipped when missing.
+mod nocturne {
+    use super::*;
+    use piano_practice::pauta_score_adapter::measure_numbers;
+
+    fn load_nocturne() -> Option<(Harness, Vec<usize>, Vec<i64>)> {
+        let path = std::env::var_os("PIANO_PRACTICE_NOCTURNE").map(PathBuf::from).or_else(|| {
+            std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Documents/piano-scores/library/chopin-nocturne-op9-no2.musicxml"))
+        })?;
+        let Ok(bytes) = std::fs::read(&path) else {
+            eprintln!("skipped: no nocturne at {}", path.display());
+            return None;
+        };
+        let mut score = Score::load(&bytes, &ScoreOptions::default()).expect("the nocturne loads");
+        let starts = score.measure_starts().to_vec();
+        let numbers = measure_numbers(&mut score);
+        let clock = Rc::new(MockClock::new());
+        let mut session = PracticeSession::new(PautaScoreAdapter::new(score), clock.clone(), SessionOptions::default());
+        session.set_measures(starts.clone(), numbers.clone());
+        session.start();
+        Some((Harness { session, clock }, starts, numbers))
+    }
+
+    fn measure_start(starts: &[usize], numbers: &[i64], n: i64) -> usize {
+        starts[numbers.iter().position(|&m| m == n).expect("measure number")]
+    }
+
+    #[test]
+    fn the_repaired_f5s_read_as_trills() {
+        let Some((mut h, starts, numbers)) = load_nocturne() else { return };
+        for m in [7, 15, 23] {
+            h.jump_to(measure_start(&starts, &numbers, m));
+            let notes = h.notes();
+            assert!(notes.contains(&(77, Some(OrnamentEnum::Trill), false)), "measure {m}: {notes:?}");
+        }
+    }
+
+    // Measure 7: RH F5 (77) dotted quarter, trilled, over LH Bb2 (46), F3 + D4 (53, 62),
+    // Bb3 + D4 + Ab4 (58, 62, 68); then grace notes E5 F5 (76, 77) into G5 (79).
+    #[test]
+    fn trilling_through_measure_7_under_the_left_hand_chords() {
+        let Some((mut h, starts, numbers)) = load_nocturne() else { return };
+        let start = measure_start(&starts, &numbers, 7);
+        h.jump_to(start);
+        assert_eq!(h.expected(), [77], "the trill's first note");
+
+        h.play(&[46, 77]);
+        h.play_each(&[79, 77]);
+        assert_eq!(h.session.current_position, start + 1, "the trill is complete");
+        assert_eq!(h.expected(), [53, 62]);
+        assert_eq!(h.counts(), (1, 0));
+
+        h.play_each(&[79, 77, 79]);
+        h.play(&[77, 53, 62]);
+        assert_eq!(h.expected(), [58, 62, 68]);
+        h.play_each(&[79, 77, 79, 77]);
+        h.play(&[58, 79, 62, 68]);
+        h.play_each(&[77, 79]);
+        assert_eq!(h.counts(), (3, 0), "no wrong notes while trilling");
+
+        // the trilled note is over: the grace notes
+        let notes = h.notes();
+        assert!(notes.contains(&(76, None, true)) && notes.contains(&(77, None, true)), "{notes:?}");
+        assert_eq!(h.expected(), [76]);
+        assert!(!h.session.tolerated_pitches.contains(&80), "the trill's tolerance ended");
+        h.play_each(&[76, 77]);
+        let main = h.expected();
+        assert!(main.contains(&79), "{main:?}");
+        h.play(&main);
+        assert_eq!(h.counts(), (4, 0));
+    }
+}

@@ -70,6 +70,34 @@ impl PautaScoreAdapter {
     }
 }
 
+/// The measure number the score prints for the measure the cursor is in: the MusicXML `number`
+/// (a pickup is usually 0), else OSMD's count (`SourceMeasure.MeasureNumber`, 0 for a pickup), as
+/// OSMD's `getPrintedMeasureNumber` with its default `useXMLMeasureNumbers`.
+pub fn measure_number_at_cursor(score: &Score) -> i64 {
+    let osmd = score.osmd();
+    let (Some(sheet), Some(m)) = (osmd.sheet(), osmd.cursors[0].iterator().current_measure()) else { return 0 };
+    let m = sheet.source_measure(m);
+    m.measure_number_xml.unwrap_or(m.measure_number as i64)
+}
+
+/// The printed number of each measure that [`Score::measure_starts`] lists, in the same order.
+/// Leaves the cursor at the start.
+pub fn measure_numbers(score: &mut Score) -> Vec<i64> {
+    let starts = score.measure_starts().to_vec();
+    score.cursor_reset();
+    let mut numbers = Vec::with_capacity(starts.len());
+    let mut position = 0;
+    for start in starts {
+        while position < start && !score.cursor_at_end() {
+            score.cursor_next();
+            position += 1;
+        }
+        numbers.push(measure_number_at_cursor(score));
+    }
+    score.cursor_reset();
+    numbers
+}
+
 impl ScoreAdapter for PautaScoreAdapter {
     fn notes_at_cursor(&self) -> Vec<NoteInfo> {
         self.score.notes_at_cursor()
@@ -81,6 +109,11 @@ impl ScoreAdapter for PautaScoreAdapter {
 
     fn is_cursor_at_end(&self) -> bool {
         self.score.cursor_at_end()
+    }
+
+    /// The enrolled timestamp (repeats unrolled), so it only grows as the cursor moves on.
+    fn cursor_timestamp_beats(&self) -> f64 {
+        self.score.osmd().cursors[0].iterator().current_enrolled_timestamp().real_value() * 4.0
     }
 
     fn cursor_show(&mut self) {

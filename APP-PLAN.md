@@ -43,6 +43,36 @@ reusable where needed). GPL-3.0-only, like pauta-viewer, because of Slint.
    session clock, rfd file dialog (XDG portal), debug log appending with rotation. Bugs 11 and
    14 fixed, velocity not used (bug 10). Tests: controller end to end, headless window (PNGs),
    virtual ALSA port (skips without `/dev/snd/seq` access, as over ssh: not yet run).
+   Fixes after João's first session at the piano (22-Nov-2026, branch `app-fixes-1`):
+   - **Navigation while stopped** (DIVERGENCE): the measure buttons, j/k, J/K and Ctrl+G work
+     whenever a score is loaded; stopped, they only move the cursor (nothing judged). Start
+     begins at the cursor with the counts at 0 (`PracticeSession::start_at_cursor`; from the
+     beginning when the cursor is at the end), Restart from the beginning (`start`, as TS), Stop
+     leaves the cursor. A jump after completion makes the session idle there. Disabled buttons
+     are flat, darker and dimmed. Tests: `session_divergences.rs`, shell
+     `navigation_by_position_and_measure`.
+   - **Printed measure numbers**: status bar, debug log (`[P12 M4]`) and Ctrl+G use the score's
+     numbers (MusicXML `number`, else OSMD's `SourceMeasure.MeasureNumber`; a pickup is 0), and
+     the total is the last number. Read in the app (`pauta_score_adapter::measure_numbers`); pauta
+     is unchanged. Tests: `pickup-score.musicxml` (crate fixture), the nocturne.
+   - **Trills over several positions** (DIVERGENCE): a completed trill's pitches (±1, as TS)
+     stay tolerated at the next position, as TS, and on while the trilled note sounds (its
+     position's score time plus its duration); they end at the first later position at or after
+     the note's end. TS kept them until the next ornament or jump. `ScoreAdapter` gained
+     `cursor_timestamp_beats` (pauta: the cursor iterator's enrolled timestamp; mock:
+     `MockPosition::beat`, 0 by default, so the TS tests see no time and keep TS behaviour).
+     From the code, once a trill completes (the only way the cursor leaves its position) the TS
+     logic already tolerated its pitches at every later position, so the wrong F5/G5s in João's
+     session point to the F5 not being read as a trill then (no trill mark before the repair).
+     His session log was not on the box to confirm.
+   - **Trill marks**: pauta reports `OrnamentEnum::Trill` for the repaired F5s (MusicXML
+     measures 7, 15, 23). A bare `<wavy-line type="start">` without `<trill-mark/>` is not a
+     trill: pauta keeps the wavy line only for tab notes, so the app's adapter cannot see it
+     without reading the MusicXML itself.
+   - The nocturne tests (`pauta_adapter.rs` `nocturne`, shell `the_nocturne_...`) read
+     `~/Documents/piano-scores/library/chopin-nocturne-op9-no2.musicxml` (or
+     `$PIANO_PRACTICE_NOCTURNE`) and skip without it: it is a MuseScore user's score, not in
+     the repo.
 3. **Sight-reading**: generator port (goldens from the TS generator with the same seeds), metronome
    click, timing window, note-recognition screen.
 4. **Polish**: settings persistence, Windows build check, packaging (AppImage / Windows installer).

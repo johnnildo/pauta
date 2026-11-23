@@ -32,16 +32,23 @@ slint::slint! {
         min-width: 72px;
         horizontal-stretch: 1;
         border-radius: 10px;
-        background: !root.enabled ? #3f3f46
+        // disabled: flat and darker than the toolbar's raised buttons, text dimmed
+        background: !root.enabled ? #262626
             : touch.pressed ? (root.primary ? #15803d : #71717a)
             : (root.primary ? #16a34a : #52525b);
+        border-width: root.enabled ? 0px : 1px;
+        border-color: #3f3f46;
+        drop-shadow-blur: root.enabled ? 3px : 0px;
+        drop-shadow-offset-y: root.enabled ? 1px : 0px;
+        drop-shadow-color: #00000080;
         touch := TouchArea {
             enabled: root.enabled;
             clicked => { root.clicked(); }
         }
         Text {
             text: root.text;
-            color: root.enabled ? #fafafa : #a1a1aa;
+            color: root.enabled ? #fafafa : #71717a;
+            opacity: root.enabled ? 1.0 : 0.6;
             font-size: 22px;
             font-weight: 600;
             horizontal-alignment: center;
@@ -77,7 +84,8 @@ slint::slint! {
         in property <string> state-text;
         in property <string> result-text;
         in property <bool> result-wrong;
-        in property <int> measure-count;
+        in property <int> first-measure;
+        in property <int> last-measure;
         in-out property <bool> goto-visible;
         in-out property <length> viewport-y <=> view.content-y;
         out property <length> visible-width: view.visible-width;
@@ -238,7 +246,7 @@ slint::slint! {
                         padding: 20px;
                         spacing: 14px;
                         Text {
-                            text: "Go to measure (1–" + root.measure-count + ")";
+                            text: "Go to measure (" + root.first-measure + "–" + root.last-measure + ")";
                             color: #e4e4e7;
                             font-size: 20px;
                         }
@@ -331,7 +339,7 @@ impl App {
         let w = app.me.clone();
         app.ui.on_goto_accepted(move |text| {
             if let Some(app) = w.upgrade()
-                && let Ok(n) = text.trim().parse::<usize>()
+                && let Ok(n) = text.trim().parse::<i64>()
             {
                 app.action(Action::GoToMeasure(n));
             }
@@ -384,7 +392,8 @@ impl App {
         if loaded {
             let c = self.controller.borrow();
             let l = c.loaded.as_ref().expect("just loaded");
-            self.ui.set_measure_count(l.measure_starts.len() as i32);
+            self.ui.set_first_measure(l.measure_numbers.first().copied().unwrap_or(0) as i32);
+            self.ui.set_last_measure(l.last_measure() as i32);
             *self.pages.borrow_mut() = Some(PageTiles::new(l.score(), self.ui.get_scale_factor() as f64));
             drop(c);
             self.ui.set_viewport_y(0.0);

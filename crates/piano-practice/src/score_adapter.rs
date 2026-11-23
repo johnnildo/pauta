@@ -11,6 +11,9 @@ pub trait ScoreAdapter {
     fn notes_at_cursor(&self) -> Vec<NoteInfo>;
     fn key_signature_fifths(&self) -> i32;
     fn is_cursor_at_end(&self) -> bool;
+    /// The score time of the cursor's position in beats (quarter note = 1), counted from the
+    /// start through repeats as the cursor walks them. Not in TS.
+    fn cursor_timestamp_beats(&self) -> f64;
 
     // --- Cursor control ---
     fn cursor_show(&mut self);
