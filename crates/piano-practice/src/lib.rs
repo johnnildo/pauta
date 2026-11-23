@@ -16,5 +16,6 @@ pub mod mock_score_adapter;
 pub mod pauta_score_adapter;
 pub mod practice_engine;
 pub mod practice_session;
+pub mod progress;
 pub mod rng;
 pub mod score_adapter;

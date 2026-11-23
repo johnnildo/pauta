@@ -128,19 +128,29 @@ pub fn measure_number_at_cursor(score: &Score) -> i64 {
 /// The printed number of each measure that [`Score::measure_starts`] lists, in the same order.
 /// Leaves the cursor at the start.
 pub fn measure_numbers(score: &mut Score) -> Vec<i64> {
+    at_measure_starts(score, measure_number_at_cursor)
+}
+
+/// The sheet's index of each measure that [`Score::measure_starts`] lists (the `measure_index` of
+/// [`Score::measure_boxes`]). Leaves the cursor at the start.
+pub fn measure_indices(score: &mut Score) -> Vec<usize> {
+    at_measure_starts(score, |s| s.osmd().cursors[0].iterator().current_measure_index())
+}
+
+fn at_measure_starts<T>(score: &mut Score, f: impl Fn(&Score) -> T) -> Vec<T> {
     let starts = score.measure_starts().to_vec();
     score.cursor_reset();
-    let mut numbers = Vec::with_capacity(starts.len());
+    let mut values = Vec::with_capacity(starts.len());
     let mut position = 0;
     for start in starts {
         while position < start && !score.cursor_at_end() {
             score.cursor_next();
             position += 1;
         }
-        numbers.push(measure_number_at_cursor(score));
+        values.push(f(score));
     }
     score.cursor_reset();
-    numbers
+    values
 }
 
 impl ScoreAdapter for PautaScoreAdapter {

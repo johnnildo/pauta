@@ -5,16 +5,23 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use pauta::score::{Score, ScoreOptions};
+use pauta::score::{Rect, Score, ScoreOptions};
 use pauta_viewer::viewer::note_name;
 
 use crate::clock::{Clock, RealClock};
 use crate::debug_log;
+use crate::letter_practice::{LetterEvent, LetterPractice};
 use crate::midi::MidiMessage;
 use crate::midi_input::{NoteEvent, note_event};
-use crate::pauta_score_adapter::{Mark, PautaScoreAdapter, measure_numbers};
-use crate::practice_session::{PracticeSession, PracticeStatus, SessionEvent, SessionOptions, pitch_name};
+use crate::pauta_score_adapter::{Mark, PautaScoreAdapter, measure_indices, measure_numbers};
+use crate::practice_session::{LoopRange, PracticeSession, PracticeStatus, SessionEvent, SessionOptions, pitch_name};
 use crate::score_adapter::{GREEN, ScoreAdapter};
+
+/// How many letters a note-recognition round has (TS `letterPractice.start(20, seed)`).
+pub const LETTER_ROUND: usize = 20;
+
+/// How far above or below a system's staves a tap still picks one of its bars, in page px.
+const BAR_TAP_MARGIN: f64 = 80.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -29,6 +36,20 @@ pub enum Action {
     NextMeasure,
     /// The measure with this printed number (a pickup is 0).
     GoToMeasure(i64),
+    /// The Loop button: choose a loop (tap its first and last bar), or clear the loop set, or
+    /// give up choosing.
+    Loop,
+    /// A bar of the score was tapped: its index in `Loaded::measure_starts`.
+    TapBar(usize),
+}
+
+/// Choosing a loop's bars on the score.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoopChoice {
+    /// Waiting for the tap on the first bar.
+    First,
+    /// The first bar is tapped (its index in `Loaded::measure_starts`); waiting for the last.
+    Last(usize),
 }
 
 pub struct Loaded {
@@ -38,6 +59,11 @@ pub struct Loaded {
     pub measure_starts: Vec<usize>,
     /// The printed number of each measure in `measure_starts`.
     pub measure_numbers: Vec<i64>,
+    /// The sheet's index of each measure in `measure_starts` (`MeasureBox::measure_index`).
+    pub measure_indices: Vec<usize>,
+    /// The looped bars, first and last, as indices in `measure_starts`.
+    pub loop_bars: Option<(usize, usize)>,
+    pub loop_choice: Option<LoopChoice>,
     flats: bool,
 }
 
@@ -76,6 +102,138 @@ impl Loaded {
             .unwrap_or(self.measure_numbers.len().saturating_sub(1));
         self.measure_starts.get(index).copied().unwrap_or(0)
     }
+
+    /// Where each bar was drawn: its index in `measure_starts`, its page and its box in page px.
+    pub fn bar_boxes(&self) -> Vec<(usize, usize, Rect)> {
+        self.score()
+            .measure_boxes()
+            .into_iter()
+            .filter_map(|b| {
+                let bar = self.measure_indices.iter().position(|&m| m == b.measure_index)?;
+                Some((bar, b.page, b.rect))
+            })
+            .collect()
+    }
+
+    /// The bar under a tap at (`x`, `y`) on page `page` (page px): the nearest bar whose width
+    /// takes in `x`, at most [`BAR_TAP_MARGIN`] above or below its staves.
+    pub fn bar_at(&self, page: usize, x: f64, y: f64) -> Option<usize> {
+        self.bar_boxes()
+            .into_iter()
+            .filter(|&(_, p, r)| p == page && x >= r.x && x < r.x + r.width)
+            .map(|(bar, _, r)| (bar, (r.y - y).max(y - (r.y + r.height)).max(0.0)))
+            .filter(|&(_, distance)| distance <= BAR_TAP_MARGIN)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(bar, _)| bar)
+    }
+
+    /// The boxes of the looped bars, to shade: page and box in page px.
+    pub fn loop_boxes(&self) -> Vec<(usize, Rect)> {
+        let Some((first, last)) = self.loop_bars else { return Vec::new() };
+        self.bar_boxes().into_iter().filter(|&(bar, _, _)| bar >= first && bar <= last).map(|(_, p, r)| (p, r)).collect()
+    }
+
+    fn set_loop(&mut self, first: usize, last: usize) {
+        let (first, last) = (first.min(last), first.max(last));
+        let start = self.measure_starts.get(first).copied().unwrap_or(0);
+        let end = self.measure_starts.get(last + 1).copied();
+        debug_log::line(&format!(
+            "[app] Loop bars {}–{}",
+            self.measure_numbers.get(first).copied().unwrap_or(0),
+            self.measure_numbers.get(last).copied().unwrap_or(0)
+        ));
+        self.loop_bars = Some((first, last));
+        self.session.set_loop(LoopRange { start, end });
+    }
+}
+
+/// What the note-recognition screen shows (TS `letter-container` and the status bar).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LetterView {
+    /// The letter to play, or ✓ when the round is done.
+    pub letter: String,
+    /// The letter is green: the last note was right, or the round is done.
+    pub letter_green: bool,
+    /// "3 / 20", or "Done! 18/20 correct, 3 mistakes".
+    pub progress: String,
+    /// "✓", or "✗ You played D, expected E".
+    pub feedback: String,
+    pub feedback_wrong: bool,
+    /// "Correct: 3 | Incorrect: 1".
+    pub stats: String,
+    /// "Note recognition (seed: 123)".
+    pub status: String,
+    pub done: bool,
+}
+
+/// A note-recognition round and what it shows.
+pub struct Letters {
+    pub practice: LetterPractice,
+    pub view: LetterView,
+}
+
+impl Letters {
+    /// A new round of [`LETTER_ROUND`] letters; TS picks a random seed and shows it.
+    pub fn start(seed: Option<u32>) -> Letters {
+        let seed = seed.unwrap_or_else(crate::rng::SeededRng::random_seed);
+        let mut practice = LetterPractice::new();
+        practice.start(LETTER_ROUND, Some(seed));
+        let mut letters = Letters {
+            practice,
+            view: LetterView {
+                status: format!("Note recognition (seed: {seed})"),
+                stats: "Correct: 0 | Incorrect: 0".to_string(),
+                ..LetterView::default()
+            },
+        };
+        debug_log::line(&format!("[app] Note recognition, seed {seed}"));
+        letters.collect();
+        letters
+    }
+
+    pub fn note_on(&mut self, pitch: i32) {
+        self.practice.note_on(pitch);
+        self.collect();
+    }
+
+    /// TS `onLetterChange`, `onCorrect`, `onWrong`, `onComplete`.
+    fn collect(&mut self) {
+        let v = &mut self.view;
+        for event in self.practice.take_events() {
+            match event {
+                LetterEvent::LetterChange { letter, index, total } => {
+                    v.letter = letter.to_string();
+                    v.letter_green = false;
+                    v.progress = format!("{} / {total}", index + 1);
+                    // DIVERGENCE: TS clears the feedback here, in the same tick as onCorrect
+                    // set it, so its ✓ never showed; it now stays until the next note.
+                    if index == 0 {
+                        v.feedback.clear();
+                    }
+                }
+                LetterEvent::Correct { .. } => {
+                    v.letter_green = true;
+                    v.feedback = "✓".to_string();
+                    v.feedback_wrong = false;
+                }
+                LetterEvent::Wrong { played, expected } => {
+                    v.feedback = format!("✗ You played {played}, expected {expected}");
+                    v.feedback_wrong = true;
+                }
+                LetterEvent::Complete { correct, incorrect, total } => {
+                    v.letter = "✓".to_string();
+                    v.letter_green = true;
+                    v.progress = format!("Done! {correct}/{total} correct, {incorrect} mistakes");
+                    v.feedback.clear();
+                    v.done = true;
+                    debug_log::line(&format!("[app] Note recognition done: {correct}/{total}, {incorrect} mistakes"));
+                }
+            }
+        }
+        // DIVERGENCE: TS showed the counts only at the start and the end of a round.
+        let p = self.practice.progress();
+        v.stats = format!("Correct: {} | Incorrect: {}", p.correct, p.incorrect);
+    }
 }
 
 /// What changed for the window since the last [`Controller::take_changes`].
@@ -98,12 +256,16 @@ pub struct ViewState {
     pub state: String,
     pub result: String,
     pub result_is_wrong: bool,
+    /// The Loop button is tinted: a loop is being chosen or is set.
+    pub loop_active: bool,
 }
 
 pub struct Controller {
     clock: Rc<RealClock>,
     options: SessionOptions,
     pub loaded: Option<Loaded>,
+    /// The note-recognition round, while its screen is shown; MIDI notes go to it then.
+    pub letters: Option<Letters>,
     /// The status line's state when no session event says more (load errors, "Ready").
     message: String,
     result: String,
@@ -117,6 +279,7 @@ impl Controller {
             clock,
             options,
             loaded: None,
+            letters: None,
             message: "Choose a piece in the library".to_string(),
             result: String::new(),
             result_is_wrong: false,
@@ -139,11 +302,21 @@ impl Controller {
             score.cursor_reset();
             let measure_starts = score.measure_starts().to_vec();
             let measure_numbers = measure_numbers(&mut score);
+            let measure_indices = measure_indices(&mut score);
             let flats = score.key_signature_fifths() < 0;
             let clock: Rc<dyn crate::clock::Clock> = self.clock.clone();
             let mut session = PracticeSession::new(PautaScoreAdapter::new(score), clock, self.options.clone());
             session.set_measures(measure_starts.clone(), measure_numbers.clone());
-            Ok::<_, String>(Loaded { session, path: path.to_path_buf(), measure_starts, measure_numbers, flats })
+            Ok::<_, String>(Loaded {
+                session,
+                path: path.to_path_buf(),
+                measure_starts,
+                measure_numbers,
+                measure_indices,
+                loop_bars: None,
+                loop_choice: None,
+                flats,
+            })
         })();
         match result {
             Ok(loaded) => {
@@ -185,9 +358,55 @@ impl Controller {
         self.loaded.as_ref().map(|l| l.session.status)
     }
 
+    /// The printed number of the bar the cursor is in.
+    pub fn current_bar(&self) -> Option<i64> {
+        self.loaded.as_ref().map(|l| l.measure_of(l.session.current_position))
+    }
+
+    /// Starts a note-recognition round (a random seed when `None`), for its screen.
+    pub fn start_letters(&mut self, seed: Option<u32>) {
+        self.stop();
+        self.letters = Some(Letters::start(seed));
+    }
+
+    /// Leaves note recognition.
+    pub fn stop_letters(&mut self) {
+        if let Some(mut letters) = self.letters.take() {
+            letters.practice.stop();
+        }
+    }
+
     pub fn action(&mut self, action: Action) {
         use crate::score_adapter::Direction;
         let Some(l) = &mut self.loaded else { return };
+        match action {
+            Action::Loop => {
+                if l.loop_choice.take().is_some() {
+                    debug_log::line("[app] Loop: choice given up");
+                } else if l.loop_bars.take().is_some() {
+                    debug_log::line("[app] Loop cleared");
+                    l.session.clear_loop();
+                } else {
+                    debug_log::line("[app] Loop: tap the first bar");
+                    l.loop_choice = Some(LoopChoice::First);
+                }
+                self.collect();
+                return;
+            }
+            Action::TapBar(bar) => {
+                match l.loop_choice {
+                    Some(LoopChoice::First) => l.loop_choice = Some(LoopChoice::Last(bar)),
+                    Some(LoopChoice::Last(first)) => {
+                        l.loop_choice = None;
+                        l.set_loop(first, bar);
+                    }
+                    None => {}
+                }
+                self.collect();
+                return;
+            }
+            _ => {}
+        }
         let goto = match action {
             Action::GoToMeasure(n) => l.measure_start(n),
             _ => 0,
@@ -221,6 +440,7 @@ impl Controller {
             Action::PreviousMeasure => Some(s.score_mut().measure_start_position(position, Direction::Prev)),
             Action::NextMeasure => Some(s.score_mut().measure_start_position(position, Direction::Next)),
             Action::GoToMeasure(_) => Some(goto),
+            Action::Loop | Action::TapBar(_) => None,
         };
         if let Some(to) = target {
             debug_log::line(&format!("[app] {action:?}: to position {}", to + 1));
@@ -239,6 +459,13 @@ impl Controller {
         };
         let lag = self.clock.now().ms_since(at);
         debug_log::line(&format!("[midi] {line} lag={lag:.1}ms"));
+        // as TS: while note recognition is on, its screen takes the note-ons
+        if let Some(letters) = &mut self.letters {
+            if let NoteEvent::On { .. } = event {
+                letters.note_on(pitch);
+            }
+            return;
+        }
         let Some(l) = &mut self.loaded else { return };
         match event {
             NoteEvent::On { at, .. } => l.session.note_on(pitch, at),
@@ -292,7 +519,8 @@ impl Controller {
                     self.result = format!("wrong: {}", names.join(" "));
                     self.result_is_wrong = true;
                 }
-                SessionEvent::TimingFeedback { .. } => {}
+                // the status line's loop text shows the passes
+                SessionEvent::LoopPassed { .. } | SessionEvent::TimingFeedback { .. } => {}
             }
         }
     }
@@ -338,7 +566,7 @@ impl Controller {
     pub fn view(&self) -> ViewState {
         let Some(l) = &self.loaded else {
             return ViewState {
-                title: "Piano Practice".to_string(),
+                title: "Piano practice".to_string(),
                 start_label: "Start".to_string(),
                 state: self.message.clone(),
                 result: self.result.clone(),
@@ -348,21 +576,45 @@ impl Controller {
         };
         let s = &l.session;
         let total = l.last_measure();
-        let state = match s.status {
-            PracticeStatus::Idle => self.message.clone(),
-            PracticeStatus::Waiting => format!("Practising   ✓ {}   ✗ {}", s.correct_count, s.incorrect_count),
-            PracticeStatus::Complete => format!("Complete   ✓ {}   ✗ {}", s.correct_count, s.incorrect_count),
+        let number = |bar: usize| l.measure_numbers.get(bar).copied().unwrap_or(0);
+        let state = match (l.loop_choice, l.loop_bars, s.loop_passes()) {
+            (Some(LoopChoice::First), ..) => "Tap the first bar".to_string(),
+            (Some(LoopChoice::Last(_)), ..) => "Tap the last bar".to_string(),
+            (None, Some((first, last)), passes) => {
+                let bars = if first == last {
+                    format!("Loop bar {}", number(first))
+                } else {
+                    format!("Loop bars {}–{}", number(first), number(last))
+                };
+                match passes {
+                    Some(p) if s.status == PracticeStatus::Waiting => {
+                        let mut text = format!("{bars} · Pass {}: {} wrong", p.pass, p.wrong);
+                        if !p.finished.is_empty() {
+                            let last: Vec<String> = p.finished.iter().rev().take(3).rev().map(u32::to_string).collect();
+                            text.push_str(&format!(" (last {}: {})", last.len(), last.join(", ")));
+                        }
+                        text
+                    }
+                    _ => bars,
+                }
+            }
+            _ => match s.status {
+                PracticeStatus::Idle => self.message.clone(),
+                PracticeStatus::Waiting => format!("Practising · {} right, {} wrong", s.correct_count, s.incorrect_count),
+                PracticeStatus::Complete => format!("Complete · {} right, {} wrong", s.correct_count, s.incorrect_count),
+            },
         };
         let name = l.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         ViewState {
-            title: format!("{name} — Piano Practice"),
+            title: format!("{name} — Piano practice"),
             start_label: if s.status == PracticeStatus::Waiting { "Stop" } else { "Start" }.to_string(),
             can_start: true,
             can_navigate: true,
-            position: format!("Measure {} / {total}", l.measure_of(s.current_position)),
+            position: format!("Bar {} / {total}", l.measure_of(s.current_position)),
             state,
             result: self.result.clone(),
             result_is_wrong: self.result_is_wrong,
+            loop_active: l.loop_choice.is_some() || l.loop_bars.is_some(),
         }
     }
 }

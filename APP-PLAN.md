@@ -98,8 +98,56 @@ reusable where needed). GPL-3.0-only, like pauta-viewer, because of Slint.
      `~/Documents/piano-scores/library/chopin-nocturne-op9-no2.musicxml` (or
      `$PIANO_PRACTICE_NOCTURNE`) and skip without it: it is a MuseScore user's score, not in
      the repo.
+   UI version 2 (23-Nov-2026, branch `app-ui-2`, from João's approved mockup):
+   - **Fullscreen, no decorations** by default (on the piano PC the window could not be
+     maximised by touch); `--windowed` for development (`--fullscreen` is still accepted).
+   - **Screens**: a main menu starts the app: header "Piano practice" with the MIDI status
+     ("USB-MIDI connected", the ALSA client name; "No MIDI device"), four cards (Practice a piece,
+     "N in your library", accent border; Note recognition; Chord training and Sight-reading greyed
+     out, "Coming soon", not tappable) and Quit. Library: ◀ Menu, Import; rows show title,
+     composer and "last: bar 17"; a tap opens the piece at that bar; **holding** a row (600 ms)
+     asks to remove it (hint line "Hold a piece to remove it"). Practice: toolbar ◀ (stops, back
+     to the library) · Start/Stop · ‹ Bar · Bar › · Loop; Stop still pauses in place; the Restart
+     button is gone (Restart stays as an action); status line with the loop or practice state, the
+     last result, "Bar n / total" (was "Measure") and the MIDI status. Note recognition (below).
+   - **Last bar reached**: `progress.rs`, `progress.json` in the library folder, keyed by an FNV-1a
+     hash of the file's content (stable across Rust versions, unlike the library's duplicate
+     check), written when the cursor's bar changes in a piece opened from the library.
+   - **Bar looping** (not in TS): Loop, then tap the first bar and the last on the score (either
+     order, the same bar for a one-bar loop); Loop again clears it (or gives up choosing), practice
+     carrying on where it is. `PracticeSession::set_loop(LoopRange)` over cursor positions (end
+     `None` = the score's end, which then wraps instead of completing); completing the last
+     looped position, also by rests passing by themselves, goes back through `jump_to` (dropping
+     the chord window and any notes handed on), counts a new pass and scrolls. Start and Restart
+     with a loop begin at its first bar, pass 1; setting a loop moves a cursor outside it to its
+     start. Wrong attempts are counted per pass (`LoopPasses`, `SessionEvent::LoopPassed`); the
+     status line says "Loop bars 6–7 · Pass 4: 0 wrong (last 3: 2, 1, 0)". Taps are hit-tested
+     against `pauta::score::Score::measure_boxes` (new accessor: each measure's width on its first
+     visible staff, from its system's top staff to its bottom one, as the cursor spans it;
+     nearest within 80 px vertically), mapped to `measure_starts` through the cursor iterator's
+     measure index. The band is a light accent rectangle per bar drawn over the tiles (the tiles
+     are opaque white, so it cannot lie behind the notes; its 11 % tint leaves them black).
+   - **Note recognition**: the TS screen on `letter_practice.rs`: 20 letters from a random seed
+     (shown: "Note recognition (seed: N)"), the big letter, "3 / 20", "✓" or "✗ You played D,
+     expected E", "Done! 18/20 correct, 3 mistakes", MIDI note-ons go to it while it is shown
+     (any octave, black keys count as the white key below, as TS). New round restarts it.
+     DIVERGENCEs: the ✓ stays shown under the next letter (TS cleared it in the same tick, so it
+     never showed), and the counts update after each note (TS: only at the start and the end).
+   - **Light theme**: white and #f4f4f5 surfaces, 1 px #e4e4e7 borders, 12 px radius, one accent
+     (blue #2563eb) for the main-menu card, the loop band and the Loop button while choosing or
+     set; Start is the only green filled button, the others are outlined with an icon and a short
+     sentence-case label, at least 88 px tall; text 24 px and up. Icons are simple 24 x 24 paths
+     drawn for the app (no icon set, nothing to license). Green and red note marks unchanged.
+   - Tests: `loop_session.rs` (wrap-around, passes, one bar, to the end, clearing, Start and
+     Restart, rests at the end, dropped hand-on), shell `a_tap_on_the_score_picks_the_bar_under_it`
+     (every bar of the five fixtures, against the cursor's own rectangle),
+     `a_loop_is_chosen_by_tapping_two_bars_and_played_in_passes`,
+     `note_recognition_takes_the_notes_and_counts`, `library_window.rs` (menu, last bar, hold to
+     remove, by dispatched touches), `screens_window.rs` (every screen at 1080 x 1920 by touch,
+     João's library when present; PNGs `menu.png`, `library.png`, `remove-confirm.png`,
+     `loop-tap-first.png`, `practice-loop.png`, `note-recognition.png`).
 3. **Sight-reading**: generator port (goldens from the TS generator with the same seeds), metronome
-   click, timing window, note-recognition screen.
+   click, timing window. Chord training (a menu card for now).
 4. **Polish**: settings persistence, Windows build check, packaging (AppImage / Windows installer).
 
 The TS app's last day was spent on sight-reading timing fixes that never worked; slice 3 redesigns

@@ -49,6 +49,16 @@ impl Library {
         &self.dir
     }
 
+    /// Where the last bar reached in each piece is kept (`progress::Progress`).
+    pub fn progress_file(&self) -> PathBuf {
+        self.dir.join("progress.json")
+    }
+
+    /// Whether `path` is a piece in this library.
+    pub fn contains(&self, path: &Path) -> bool {
+        path.parent() == Some(self.dir.as_path())
+    }
+
     fn files(&self) -> Vec<PathBuf> {
         let Ok(entries) = std::fs::read_dir(&self.dir) else { return Vec::new() };
         let mut files: Vec<PathBuf> = entries.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| is_score_file(p)).collect();
