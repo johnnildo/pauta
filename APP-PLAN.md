@@ -125,9 +125,10 @@ is inferred from the code and from the port, which passes the TS tests.
    `note_on` / `note_off` take the event's timestamp; slice 2 must pass midir's.
 10. **Velocity is ignored.** Every note-on with velocity > 0 counts; on João's piano grazed keys
     send note-ons at velocity 8-13 inside chords (aseqdump, 22 Nov), which practice mode counts as
-    wrong notes and then wants the whole chord again. *Fixed*: `midi_input::NoteInput` drops
-    note-ons below `min_velocity` (default 20, configurable) with their note-offs
-    (`grazed_key_inside_a_chord_is_not_a_wrong_note`).
+    wrong notes and then wants the whole chord again. *Not a bug*: slice 1 added a velocity floor
+    of 20, but notes João means come that soft too (19-Apr log: a chord note at 17, a held C4 at
+    15, A4 at 8), and he decided (22-Nov-2026) that velocity is not used: any note-on with
+    velocity > 0 is a note, as in TS. Slice 2 removed the floor (`midi_input::note_event`).
 
 **Chord window and practice mode**
 
@@ -136,7 +137,12 @@ is inferred from the code and from the port, which passes the TS tests.
     at 150 BPM) cannot be played. The debounce restarts on every note, so the window has no upper
     length and a continuous stream (a fast trill) never closes it. 15902f0, f7b0322 and 78afa75
     (23 Mar) fixed this for ornament and grace endings only, forwarding the leftovers through a
-    `setTimeout(0)`. *Ignored*: `consecutive_positions_inside_one_chord_window`.
+    `setTimeout(0)`. *Fixed* in slice 2: the notes after those completing the position (and more
+    than 40 ms after the completing note, so an extra key struck with the chord still makes it
+    wrong, as TS tests) are handed on to the next position, as soon as they come; a window
+    closes 1500 ms after its first note at the latest (rolled chords take up to 800 ms)
+    (`consecutive_positions_inside_one_chord_window`, `a_steady_stream_of_notes_...`,
+    `a_fast_repeated_note_...`, `handing_on_keeps_wrong_notes_...`, `a_slowly_rolled_chord_...`).
 12. **A wrong note in the window that completes an ornament is not counted**: `processOrnamentWindow`
     returns on the last step before counting. *Ignored*: `wrong_note_in_the_window_completing_an_ornament_counts`.
 13. **Ornament leftovers are cut at `pitchArray.indexOf(pitch)`**, the first occurrence of the last
@@ -144,7 +150,8 @@ is inferred from the code and from the port, which passes the TS tests.
     wrong one) go to the next position and can be credited there. *Ignored*:
     `notes_before_the_last_ornament_step_are_not_forwarded`.
 14. **`jumpTo` keeps the open chord window**: a note played just before j/k is judged at the new
-    position (`start()` does not clear it either). *Ignored*: `open_chord_window_is_dropped_on_jump`.
+    position (`start()` does not clear it either). *Fixed* in slice 2: `start` and `jump_to` drop
+    it (`open_chord_window_is_dropped_on_jump`).
 15. **Practice-mode timing feedback counts positions, not beats** (`evaluateTiming`, as in 4): its
     ratings are wrong for anything but a run of quarter notes (halves, eighths, dotted notes,
     skipped rests and ties). A half note then a quarter at 120 BPM, both on time, rate the quarter
@@ -203,7 +210,7 @@ the scored mode.
   result per position.
 - **The cursor is display only.** Its movement (at the onset, or a little before) is decoupled from
   judging.
-- **Input hygiene.** The velocity floor (`NoteInput`) applies; legato (overlapping notes) and held
+- **Input hygiene.** Velocity is not used (bug 10); legato (overlapping notes) and held
   keys must not count against the player; a same-pitch repeat needs its note-off and a new note-on.
 - **Ornaments and grace notes** either stay out of scored exercises (the generator writes none
   today) or are judged as a sequence inside their position's window; they never move the cursor.

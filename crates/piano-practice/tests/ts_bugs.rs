@@ -9,7 +9,6 @@ use std::rc::Rc;
 use common::*;
 use piano_practice::clock::{Clock, MockClock, Timestamp, millis};
 use piano_practice::metronome::{Metronome, MetronomeEvent};
-use piano_practice::midi_input::{NoteEvent, NoteInput};
 use piano_practice::practice_session::{PracticeStatus, TimingOptions, TimingRating};
 
 // ----------------------------------------------------------------- fixed in the port
@@ -51,52 +50,6 @@ fn metronome_stays_on_the_grid_when_timers_fire_late() {
         assert_eq!(at, Timestamp::from_ms(2000.0 + k as f64 * 500.0));
         assert!(fired.ms_since(at) <= 5.0, "beat {} fired {} ms late", k + 1, fired.ms_since(at));
     }
-}
-
-/// TS hands every note-on to the session whatever its velocity; a key grazed inside a chord
-/// (velocity 8-13 on João's piano) is a wrong note, and the whole chord has to be played again.
-#[test]
-fn grazed_key_inside_a_chord_is_not_a_wrong_note() {
-    let mut h = setup(vec![pos(&[note(60), note(64), note(67)]), pos(&[note(72)])], 0);
-    let mut input = NoteInput::default();
-    for (pitch, velocity) in [(60, 70), (62, 11), (64, 66), (67, 72)] {
-        if let Some(NoteEvent::On { pitch, velocity, at }) = input.message(&[0x90, pitch, velocity], h.clock.now()) {
-            h.session.note_on_with_velocity(pitch, velocity, at);
-        }
-    }
-    h.flush();
-    assert_eq!((h.session.correct_count, h.session.incorrect_count), (1, 0));
-    // the grazed key's release is ignored too
-    h.session.note_off(62, h.clock.now());
-}
-
-/// A flat velocity floor drops notes João means (19-Apr log: C5 at 17 inside a five-note chord):
-/// an expected note counts at any velocity, and completes its chord.
-#[test]
-fn a_soft_expected_chord_note_completes_the_chord() {
-    let mut h = setup(vec![pos(&[note(53), note(60), note(65), note(69), note(72)]), pos(&[note(74)])], 0);
-    for (pitch, velocity) in [(53, 48), (60, 15), (65, 40), (69, 8), (72, 17)] {
-        let at = h.clock.now();
-        h.session.note_on_with_velocity(pitch, velocity, at);
-    }
-    h.flush();
-    assert_eq!((h.session.correct_count, h.session.incorrect_count, h.session.current_position), (1, 0, 1));
-}
-
-/// A soft wrong note alone makes no wrong attempt, and leaves no overlay.
-#[test]
-fn a_soft_wrong_note_makes_no_wrong_attempt() {
-    let mut h = setup(vec![pos(&[note(66)]), pos(&[note(74)])], 0);
-    let at = h.clock.now();
-    h.session.note_on_with_velocity(67, 13, at);
-    h.flush();
-    assert_eq!((h.session.correct_count, h.session.incorrect_count, h.session.current_position), (0, 0, 0));
-    assert!(h.session.wrong_notes.is_empty());
-    // at the floor it is a wrong note again
-    let at = h.clock.now();
-    h.session.note_on_with_velocity(67, 20, at);
-    h.flush();
-    assert_eq!(h.session.incorrect_count, 1);
 }
 
 /// TS judges a chord window against the current position only. Two positions played less than
