@@ -62,11 +62,13 @@ fn the_window_follows_the_playing() {
     let app = App::new(ui, controller, sink.clone(), library);
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/test-score.musicxml");
     app.open(&path);
-    assert_eq!(app.ui.get_window_title(), "test-score.musicxml — Piano Practice");
+    assert_eq!(app.ui.get_window_title(), "test-score.musicxml — Piano practice");
     let page_width = |app: &App| app.controller.borrow().loaded.as_ref().unwrap().score().page_size(0).unwrap().0;
     assert_eq!(page_width(&app), 1080.0 - 32.0, "the score fits the window's width");
     let empty = hw.frame();
-    assert!(count(&empty, |p| p.r < 80 && p.g < 80 && p.b < 80) > 10_000, "the score is drawn");
+    // the light theme has no dark surfaces: the dark pixels are the score's
+    let dark = count(&empty, |p| p.r < 80 && p.g < 80 && p.b < 80);
+    assert!(dark > 3_000, "the score is drawn: {dark}");
 
     // Space starts; three positions played right, then a wrong note held
     hw.press(" ");
@@ -107,7 +109,7 @@ fn the_window_follows_the_playing() {
     send(&sink, vec![[0x80, wrong as u8, 0]]);
     app.pump();
     hw.press("K");
-    assert!(app.ui.get_position_text().starts_with("Measure 2 / "), "{}", app.ui.get_position_text());
+    assert!(app.ui.get_position_text().starts_with("Bar 2 / "), "{}", app.ui.get_position_text());
     let w = hw.window();
     w.dispatch_event(WindowEvent::KeyPressed { text: Key::Control.into() });
     hw.press("g");
@@ -117,10 +119,10 @@ fn the_window_follows_the_playing() {
     hw.press("1");
     hw.press(Key::Return);
     assert!(!app.ui.get_goto_visible());
-    assert!(app.ui.get_position_text().starts_with("Measure 1 / "), "{}", app.ui.get_position_text());
+    assert!(app.ui.get_position_text().starts_with("Bar 1 / "), "{}", app.ui.get_position_text());
     hw.press("k");
     hw.press("j");
-    assert!(app.ui.get_position_text().starts_with("Measure 1 / "));
+    assert!(app.ui.get_position_text().starts_with("Bar 1 / "));
 
     // landscape: laid out again once the resizing settles; the cursor stays
     let position = app.controller.borrow().loaded.as_ref().unwrap().session.current_position;

@@ -16,3 +16,4 @@ midir = "0.10"
 dirs = "6"
 # The XDG desktop portal on Linux (D-Bus, no GTK), the common dialog on Windows.
 rfd = { version = "0.16", default-features = false, features = ["xdg-portal", "async-std"] }
+serde_json = "1"

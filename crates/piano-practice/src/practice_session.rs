@@ -33,6 +33,10 @@
 //!
 //! DIVERGENCE (João, 22-Nov-2026): a completed trill's pitches stay tolerated at the next
 //! position, as TS, and on while the trilled note sounds, but no longer (see `SustainedTrill`).
+//!
+//! Not in TS (João, 23-Nov-2026): bar looping ([`PracticeSession::set_loop`]). Completing the
+//! loop's last position jumps back to its first through `jump_to` (so the open chord window and
+//! any notes handed on are dropped) and starts a new pass; wrong attempts are counted per pass.
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -66,6 +70,33 @@ pub enum SessionEvent {
     /// A chord window was judged wrong at `position`; `pitches` are the wrong notes (not in TS,
     /// whose UI showed only the counts).
     WrongNotes { position: usize, pitches: Vec<i32> },
+    /// The loop's last position was completed and the cursor went back to its first: pass
+    /// `pass` (1-based) ended with `wrong` wrong attempts.
+    LoopPassed { pass: u32, wrong: u32 },
+}
+
+/// A loop over cursor positions: `start` up to `end` (exclusive), `None` for the score's end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LoopRange {
+    pub start: usize,
+    pub end: Option<usize>,
+}
+
+impl LoopRange {
+    pub fn contains(&self, position: usize) -> bool {
+        position >= self.start && self.end.is_none_or(|e| position < e)
+    }
+}
+
+/// The passes through a loop: the one being played and the wrong attempts of the earlier ones.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LoopPasses {
+    /// The pass being played, from 1.
+    pub pass: u32,
+    /// Wrong attempts in this pass so far.
+    pub wrong: u32,
+    /// Wrong attempts of each finished pass, oldest first.
+    pub finished: Vec<u32>,
 }
 
 #[derive(Clone, Debug)]
@@ -221,6 +252,14 @@ pub struct PracticeSession<S: ScoreAdapter> {
     log: Vec<String>,
     /// Pitch → staff of the notes at the cursor, for the log.
     staff_map: IndexMap<i32, usize>,
+    loop_range: Option<LoopRange>,
+    passes: LoopPasses,
+    /// `incorrect_count` when the current pass began.
+    pass_start_incorrect: u32,
+    /// The last advance went back to the loop's start: what the window had left goes nowhere.
+    wrapped: bool,
+    /// Inside the jump back, so that a loop of nothing but rests cannot go round for ever.
+    wrapping: bool,
 }
 
 impl<S: ScoreAdapter> PracticeSession<S> {
@@ -256,7 +295,70 @@ impl<S: ScoreAdapter> PracticeSession<S> {
             events: Vec::new(),
             log: Vec::new(),
             staff_map: IndexMap::new(),
+            loop_range: None,
+            passes: LoopPasses::default(),
+            pass_start_incorrect: 0,
+            wrapped: false,
+            wrapping: false,
         }
+    }
+
+    // --- Loop (not in TS) ---
+
+    /// Loops over `range`. Pass 1 starts now; a cursor outside the loop jumps to its start.
+    pub fn set_loop(&mut self, range: LoopRange) {
+        self.loop_range = Some(range);
+        self.passes = LoopPasses { pass: 1, ..LoopPasses::default() };
+        self.pass_start_incorrect = self.incorrect_count;
+        let end = range.end.map_or("the end".to_string(), |e| format!("position {e}"));
+        self.log(format!("Loop set: position {} up to {end}", range.start + 1));
+        if !range.contains(self.current_position) {
+            self.jump_to(range.start);
+        }
+    }
+
+    /// Stops looping; practice carries on from where it is.
+    pub fn clear_loop(&mut self) {
+        if self.loop_range.take().is_some() {
+            self.passes = LoopPasses::default();
+            self.log("Loop cleared");
+        }
+    }
+
+    pub fn loop_range(&self) -> Option<LoopRange> {
+        self.loop_range
+    }
+
+    /// The loop's passes, while a loop is set.
+    pub fn loop_passes(&self) -> Option<LoopPasses> {
+        self.loop_range?;
+        let mut passes = self.passes.clone();
+        passes.wrong = self.incorrect_count.saturating_sub(self.pass_start_incorrect);
+        Some(passes)
+    }
+
+    /// Whether moving on from `from` to the cursor's position left the loop at its end.
+    fn loop_end_crossed(&self, from: usize) -> bool {
+        let Some(range) = self.loop_range else { return false };
+        range.contains(from) && (!range.contains(self.current_position) || self.score.is_cursor_at_end())
+    }
+
+    /// Ends the pass and jumps back to the loop's start.
+    fn wrap_loop(&mut self) {
+        let Some(range) = self.loop_range else { return };
+        let wrong = self.incorrect_count.saturating_sub(self.pass_start_incorrect);
+        let pass = self.passes.pass;
+        self.passes.finished.push(wrong);
+        self.passes.pass += 1;
+        self.pass_start_incorrect = self.incorrect_count;
+        self.events.push(SessionEvent::LoopPassed { pass, wrong });
+        self.log(format!("Loop pass {pass} done ({wrong} wrong), back to position {}", range.start + 1));
+        self.wrapped = true;
+        self.wrapping = true;
+        // a new pass starts clean, as Start does: the last pass's green notes go
+        self.score.render();
+        self.jump_to(range.start);
+        self.wrapping = false;
     }
 
     /// The log lines since the last call, in the TS format without the time.
@@ -348,7 +450,13 @@ impl<S: ScoreAdapter> PracticeSession<S> {
         self.score.remove_all_wrong_note_overlays();
         self.score.render();
         self.score.cursor_show();
-        if from_beginning {
+        if let Some(range) = self.loop_range {
+            // with a loop, Start and Restart begin at the loop's first position, pass 1
+            self.walk_to(range.start);
+            self.passes = LoopPasses { pass: 1, ..LoopPasses::default() };
+            self.pass_start_incorrect = 0;
+            self.log(format!("Started at the loop, position {}", self.current_position + 1));
+        } else if from_beginning {
             self.current_position = 0;
             self.score.cursor_reset();
             self.log.push("[practice] Started".to_string());
@@ -367,22 +475,7 @@ impl<S: ScoreAdapter> PracticeSession<S> {
         if self.status == PracticeStatus::Complete {
             self.status = PracticeStatus::Idle;
         }
-        if position > self.current_position {
-            while self.current_position < position && !self.score.is_cursor_at_end() {
-                self.score.cursor_next();
-                self.current_position += 1;
-            }
-        } else if position < self.current_position {
-            // the cursor only moves forward: reset and walk, hidden to skip its per-step updates
-            self.score.cursor_hide();
-            self.score.cursor_reset();
-            self.current_position = 0;
-            while self.current_position < position && !self.score.is_cursor_at_end() {
-                self.score.cursor_next();
-                self.current_position += 1;
-            }
-            self.score.cursor_show();
-        }
+        self.walk_to(position);
 
         // DIVERGENCE (bug 14): TS keeps the open chord window, so notes played just before the
         // jump are judged at the new position.
@@ -399,6 +492,26 @@ impl<S: ScoreAdapter> PracticeSession<S> {
         self.update_expected_notes();
         self.score.scroll_cursor_into_view();
         self.notify_status();
+    }
+
+    /// Moves the score's cursor to `position` (or the end), nothing else.
+    fn walk_to(&mut self, position: usize) {
+        if position > self.current_position {
+            while self.current_position < position && !self.score.is_cursor_at_end() {
+                self.score.cursor_next();
+                self.current_position += 1;
+            }
+        } else if position < self.current_position {
+            // the cursor only moves forward: reset and walk, hidden to skip its per-step updates
+            self.score.cursor_hide();
+            self.score.cursor_reset();
+            self.current_position = 0;
+            while self.current_position < position && !self.score.is_cursor_at_end() {
+                self.score.cursor_next();
+                self.current_position += 1;
+            }
+            self.score.cursor_show();
+        }
     }
 
     pub fn stop(&mut self) {
@@ -630,8 +743,13 @@ impl<S: ScoreAdapter> PracticeSession<S> {
                 && !self.score.is_cursor_at_end()
             {
                 self.log("All notes are tied continuations/rests, auto-advancing");
+                let from = self.current_position;
                 self.score.cursor_next();
                 self.current_position += 1;
+                if self.loop_end_crossed(from) && !self.wrapping {
+                    self.wrap_loop();
+                    return;
+                }
                 continue;
             }
             return;
@@ -705,6 +823,7 @@ impl<S: ScoreAdapter> PracticeSession<S> {
         // ornaments need the buffer with its duplicates
         let mut note_buffer = std::mem::take(&mut self.note_on_buffer);
         let mut note_times = std::mem::take(&mut self.note_on_times);
+        self.wrapped = false;
 
         if self.expected_pitches.is_empty() {
             return;
@@ -813,7 +932,7 @@ impl<S: ScoreAdapter> PracticeSession<S> {
     /// and the window closes when the debounce after its last note runs out, so notes still
     /// coming join it.
     fn hand_on(&mut self, leftovers: Vec<i32>, times: Vec<Timestamp>) {
-        if leftovers.is_empty() || self.status != PracticeStatus::Waiting {
+        if leftovers.is_empty() || self.status != PracticeStatus::Waiting || self.wrapped {
             return;
         }
         self.note_on_times = if times.len() == leftovers.len() { times } else { Vec::new() };
@@ -912,7 +1031,7 @@ impl<S: ScoreAdapter> PracticeSession<S> {
 
                     self.on_ornament_complete();
 
-                    if !remaining.is_empty() {
+                    if !remaining.is_empty() && !self.wrapped {
                         self.note_on_buffer = remaining;
                         self.debounce_timer = Some(self.clock.set_timeout(Duration::ZERO));
                     }
@@ -961,7 +1080,7 @@ impl<S: ScoreAdapter> PracticeSession<S> {
 
         if os.step >= os.sequence.len() {
             self.on_ornament_complete();
-            if !note_buffer.is_empty() {
+            if !note_buffer.is_empty() && !self.wrapped {
                 self.note_on_buffer = note_buffer.to_vec();
                 self.debounce_timer = Some(self.clock.set_timeout(Duration::ZERO));
             }
@@ -1030,7 +1149,7 @@ impl<S: ScoreAdapter> PracticeSession<S> {
         // Here they last at the next position, as TS, and on while the trilled note sounds (the
         // player trills on under the next positions' notes). Set after the advance, so that the
         // next position keeps them even when the trilled note ends there.
-        if os.is_trill {
+        if os.is_trill && !self.wrapped {
             self.sustained_trill = Some(SustainedTrill {
                 pitches: os.sequence.iter().flat_map(|&p| [p, p - 1, p + 1]).collect(),
                 end_beats: os.end_beats,
@@ -1063,6 +1182,7 @@ impl<S: ScoreAdapter> PracticeSession<S> {
 
     fn advance_cursor(&mut self) {
         self.evaluate_timing();
+        let from = self.current_position;
         self.score.cursor_next();
         self.current_position += 1;
         self.matched_notes.clear();
@@ -1070,6 +1190,10 @@ impl<S: ScoreAdapter> PracticeSession<S> {
         self.wrong_notes.clear();
         self.score.remove_all_wrong_note_overlays();
 
+        if self.loop_end_crossed(from) {
+            self.wrap_loop();
+            return;
+        }
         if self.score.is_cursor_at_end() {
             self.status = PracticeStatus::Complete;
             self.notify_status();

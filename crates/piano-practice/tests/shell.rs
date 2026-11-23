@@ -135,7 +135,7 @@ fn plays_each_fixture_to_the_end() {
         assert_eq!(r.c.status(), Some(PracticeStatus::Waiting));
         assert_eq!(r.c.view().start_label, "Stop");
         let first = r.loaded().measure_numbers[0];
-        assert!(r.c.view().position.starts_with(&format!("Measure {first} / ")), "{:?}", r.c.view());
+        assert!(r.c.view().position.starts_with(&format!("Bar {first} / ")), "{:?}", r.c.view());
         r.c.take_changes();
 
         let first = r.expected();
@@ -155,7 +155,7 @@ fn plays_each_fixture_to_the_end() {
         assert!(v.result.starts_with("Complete! Correct: "), "{name}: {v:?}");
         assert_eq!(v.start_label, "Start");
         let total = r.loaded().last_measure();
-        assert_eq!(v.position, format!("Measure {total} / {total}"), "{name}");
+        assert_eq!(v.position, format!("Bar {total} / {total}"), "{name}");
     }
 }
 
@@ -216,7 +216,7 @@ fn navigation_by_position_and_measure() {
     r.c.action(Action::NextMeasure);
     assert_eq!(r.session().current_position, starts[1]);
     assert_eq!(r.c.status(), Some(PracticeStatus::Idle));
-    assert_eq!(r.c.view().position, format!("Measure 2 / {}", r.loaded().last_measure()));
+    assert_eq!(r.c.view().position, format!("Bar 2 / {}", r.loaded().last_measure()));
     assert!(r.c.take_changes().scroll, "a jump scrolls the cursor into view");
     let expected = r.expected();
     r.chord(&expected);
@@ -276,16 +276,16 @@ fn measures_are_numbered_as_printed_with_a_pickup() {
     let mut r = rig("pickup-score");
     assert_eq!(r.loaded().measure_starts, [0, 1, 5, 6]);
     assert_eq!(r.loaded().measure_numbers, [0, 1, 2, 3]);
-    assert_eq!(r.c.view().position, "Measure 0 / 3", "the pickup is measure 0, the total the last number");
+    assert_eq!(r.c.view().position, "Bar 0 / 3", "the pickup is measure 0, the total the last number");
     r.c.action(Action::GoToMeasure(2));
     assert_eq!(r.session().current_position, 5);
-    assert_eq!(r.c.view().position, "Measure 2 / 3");
+    assert_eq!(r.c.view().position, "Bar 2 / 3");
     r.c.action(Action::GoToMeasure(0));
     assert_eq!(r.session().current_position, 0);
     r.c.action(Action::GoToMeasure(7));
     assert_eq!(r.session().current_position, 6, "past the last measure: the last");
     r.c.action(Action::PreviousPosition);
-    assert_eq!(r.c.view().position, "Measure 2 / 3");
+    assert_eq!(r.c.view().position, "Bar 2 / 3");
 }
 
 #[test]
@@ -298,9 +298,9 @@ fn the_nocturne_is_numbered_from_its_pickup() {
     assert_eq!(last, *l.measure_numbers.iter().max().unwrap());
     let first: Vec<i32> = r.loaded().score().notes_at_cursor().iter().filter(|n| !n.is_rest).map(|n| n.midi_pitch).collect();
     assert_eq!(first, [70], "Bb4");
-    assert_eq!(r.c.view().position, format!("Measure 0 / {last}"));
+    assert_eq!(r.c.view().position, format!("Bar 0 / {last}"));
     r.c.action(Action::GoToMeasure(7));
-    assert_eq!(r.c.view().position, format!("Measure 7 / {last}"));
+    assert_eq!(r.c.view().position, format!("Bar 7 / {last}"));
     let notes = r.loaded().score().notes_at_cursor();
     assert!(notes.iter().any(|n| n.midi_pitch == 77 && !n.is_grace), "measure 7 starts with the F5: {notes:?}");
 }
@@ -333,4 +333,132 @@ fn a_bad_file_keeps_the_score_and_says_why() {
     assert!(r.c.load(&fixture("no-such-score"), 1200.0).is_err());
     assert!(r.c.loaded.as_ref().unwrap().path.ends_with("test-score.musicxml"));
     assert!(r.c.view().result.starts_with("Error: "), "{:?}", r.c.view());
+}
+
+// ---------------------------------------------------------------------- loop and taps
+
+#[test]
+fn a_tap_on_the_score_picks_the_bar_under_it() {
+    for name in ["test-score", "chords-score", "ornaments-score", "ties-score", "pickup-score"] {
+        let mut r = rig(name);
+        let numbers = r.loaded().measure_numbers.clone();
+        assert!(!r.loaded().bar_boxes().is_empty(), "{name}: bars drawn");
+        for (bar, &number) in numbers.iter().enumerate() {
+            r.c.action(Action::GoToMeasure(number));
+            // the cursor's own geometry, not the bar boxes, says where the bar is
+            let (page, cursor) = r.loaded().score().cursor_rect().expect("cursor shown");
+            let (x, y) = (cursor.x + cursor.width / 2.0, cursor.y + cursor.height / 2.0);
+            assert_eq!(r.loaded().bar_at(page, x, y), Some(bar), "{name}: bar {number} at the cursor");
+            // a little above the top staff still counts (ledger lines)
+            assert_eq!(r.loaded().bar_at(page, x, cursor.y - 30.0), Some(bar), "{name}: above bar {number}");
+        }
+        let (page, cursor) = r.loaded().score().cursor_rect().unwrap();
+        assert_eq!(r.loaded().bar_at(page, cursor.x, -500.0), None, "{name}: off the score");
+        assert_eq!(r.loaded().bar_at(page, -50.0, cursor.y), None, "{name}: left of the margin");
+    }
+}
+
+#[test]
+fn a_loop_is_chosen_by_tapping_two_bars_and_played_in_passes() {
+    let mut r = rig("chords-score");
+    let starts = r.loaded().measure_starts.clone();
+    assert_eq!(starts.len(), 3);
+    r.c.action(Action::Loop);
+    assert_eq!(r.c.view().state, "Tap the first bar");
+    assert!(r.c.view().loop_active);
+    r.c.action(Action::TapBar(2));
+    assert_eq!(r.c.view().state, "Tap the last bar");
+    // the second tap may be the earlier bar
+    r.c.action(Action::TapBar(1));
+    assert_eq!(r.loaded().loop_bars, Some((1, 2)));
+    assert_eq!(r.c.view().state, "Loop bars 2–3");
+    assert_eq!(r.session().current_position, starts[1], "the cursor goes into the loop");
+    assert_eq!(r.loaded().loop_boxes().len(), 2, "one band per looped bar");
+
+    r.c.action(Action::StartStop);
+    assert_eq!(r.c.view().state, "Loop bars 2–3 · Pass 1: 0 wrong");
+    // pass 1 with one wrong attempt, then right to the end of bar 3, the last: round again
+    let wrong = r.expected().iter().max().unwrap() + 1;
+    r.chord(&[wrong]);
+    r.settle();
+    r.release(&[wrong]);
+    let mut visited = Vec::new();
+    for _ in 0..100 {
+        let expected = r.expected();
+        r.chord(&expected);
+        r.settle();
+        r.release(&expected);
+        visited.push(r.session().current_position);
+        if r.session().current_position == starts[1] {
+            break;
+        }
+    }
+    assert_eq!(visited.last(), Some(&starts[1]), "back at the loop's start: {visited:?}");
+    assert!(visited.iter().all(|&p| p >= starts[1]), "{visited:?}");
+    assert_eq!(r.c.view().state, "Loop bars 2–3 · Pass 2: 0 wrong (last 1: 1)");
+    assert_eq!(r.c.status(), Some(PracticeStatus::Waiting));
+
+    // Loop again clears it; practice carries on from where it is
+    r.c.action(Action::Loop);
+    assert_eq!(r.loaded().loop_bars, None);
+    assert!(!r.c.view().loop_active);
+    assert!(r.c.view().state.starts_with("Practising"), "{}", r.c.view().state);
+    assert_eq!((r.c.status(), r.session().current_position), (Some(PracticeStatus::Waiting), starts[1]));
+
+    // a one-bar loop: the same bar twice
+    r.c.action(Action::Loop);
+    r.c.action(Action::TapBar(0));
+    r.c.action(Action::TapBar(0));
+    assert_eq!(r.c.view().state, "Loop bar 1 · Pass 1: 0 wrong");
+    assert_eq!(r.session().current_position, 0, "the cursor was outside the loop");
+    // Loop clears the loop, Loop asks again, and Loop while choosing gives up
+    r.c.action(Action::Loop);
+    r.c.action(Action::Loop);
+    assert_eq!((r.loaded().loop_bars, r.loaded().loop_choice), (None, Some(piano_practice::controller::LoopChoice::First)));
+    r.c.action(Action::Loop);
+    assert_eq!(r.loaded().loop_choice, None);
+}
+
+#[test]
+fn note_recognition_takes_the_notes_and_counts() {
+    use piano_practice::letter_practice::midi_to_letter;
+    let mut r = rig("test-score");
+    r.c.action(Action::StartStop);
+    r.c.start_letters(Some(42));
+    assert_eq!(r.c.status(), Some(PracticeStatus::Idle), "practice stops");
+    let view = |r: &Rig| r.c.letters.as_ref().unwrap().view.clone();
+    let letter = |r: &Rig| r.c.letters.as_ref().unwrap().practice.current_letter().unwrap();
+    let pitch_of = |l: char| (60..72).find(|&p| midi_to_letter(p) == l && ![61, 63, 66, 68, 70].contains(&p)).unwrap();
+    assert_eq!(view(&r).progress, "1 / 20");
+    assert_eq!(view(&r).status, "Note recognition (seed: 42)");
+    assert_eq!(view(&r).letter, letter(&r).to_string());
+
+    // a wrong note: what was played and what was expected
+    let expected = letter(&r);
+    let wrong = (60..72).find(|&p| midi_to_letter(p) != expected).unwrap();
+    r.chord(&[wrong]);
+    r.release(&[wrong]);
+    let v = view(&r);
+    assert_eq!(v.feedback, format!("✗ You played {}, expected {expected}", midi_to_letter(wrong)));
+    assert!(v.feedback_wrong);
+    assert_eq!(v.stats, "Correct: 0 | Incorrect: 1");
+    assert_eq!(r.session().incorrect_count, 0, "the notes go to note recognition, not the score");
+
+    // right, in any octave: the next letter, with the ✓ still shown
+    r.chord(&[pitch_of(expected) + 24]);
+    r.release(&[pitch_of(expected) + 24]);
+    let v = view(&r);
+    assert_eq!((v.progress.as_str(), v.feedback.as_str(), v.feedback_wrong), ("2 / 20", "✓", false));
+    assert_eq!(v.stats, "Correct: 1 | Incorrect: 1");
+    for _ in 1..20 {
+        let p = pitch_of(letter(&r));
+        r.chord(&[p]);
+        r.release(&[p]);
+    }
+    let v = view(&r);
+    assert_eq!((v.letter.as_str(), v.letter_green, v.done), ("✓", true, true));
+    assert_eq!(v.progress, "Done! 20/20 correct, 1 mistakes");
+
+    r.c.stop_letters();
+    assert!(r.c.letters.is_none());
 }

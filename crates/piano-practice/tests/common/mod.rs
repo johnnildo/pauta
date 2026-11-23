@@ -9,6 +9,7 @@ use piano_practice::mock_score_adapter::{MockPosition, MockScoreAdapter};
 use piano_practice::practice_session::{PracticeSession, PracticeStatus, SessionEvent, SessionOptions, TimingRating};
 use piano_practice::score_adapter::{NoteInfo, OrnamentEnum};
 
+#[allow(unused_imports)]
 pub use OrnamentEnum::*;
 
 pub const DEBOUNCE: f64 = 100.0;

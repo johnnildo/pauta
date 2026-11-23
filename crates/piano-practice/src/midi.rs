@@ -110,12 +110,12 @@ impl<B: MidiBackend> MidiManager<B> {
         self.connected.as_ref().map(|(n, _)| n.as_str())
     }
 
-    /// For the status bar.
+    /// For the status bar: "USB-MIDI connected" (the ALSA client's name, before the `:`).
     pub fn status(&self) -> String {
         match (&self.connected, &self.error) {
-            (Some((name, _)), _) => format!("MIDI: {name}"),
+            (Some((name, _)), _) => format!("{} connected", name.split(':').next().unwrap_or(name)),
             (None, Some(e)) => format!("MIDI: {e}"),
-            (None, None) => "MIDI: no device".to_string(),
+            (None, None) => "No MIDI device".to_string(),
         }
     }
 
@@ -294,7 +294,7 @@ mod tests {
         {
             let mut m = MidiManager::new(&mut fake, MidiSink::new(|| {}), None);
             assert!(m.poll().is_empty());
-            assert_eq!(m.status(), "MIDI: no device");
+            assert_eq!(m.status(), "No MIDI device");
         }
         fake.ports = vec![through.clone()];
         let mut m = MidiManager::new(&mut fake, MidiSink::new(|| {}), None);
@@ -315,7 +315,7 @@ mod tests {
         // on again
         m.backend.ports.push(piano.clone());
         m.poll();
-        assert_eq!(m.status(), format!("MIDI: {piano}"));
+        assert_eq!(m.status(), "Digital Piano connected");
         // the sequencer goes away
         m.backend.fail = Some("no sequencer".to_string());
         m.poll();
