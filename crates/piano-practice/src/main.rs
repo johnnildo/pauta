@@ -1,6 +1,9 @@
-//! piano-practice: practise a MusicXML or MXL score on a MIDI piano.
+//! piano-practice: practise MusicXML or MXL scores from a library on a MIDI piano.
 //!
-//!     piano-practice [SCORE] [--midi NAME] [--no-midi] [--fullscreen]
+//!     piano-practice [--midi NAME] [--no-midi] [--fullscreen] [SCORE]
+//!
+//! The window starts on the library (`~/.local/share/piano-practice/library/` on Linux), where
+//! pieces are imported and chosen. `SCORE` opens a file directly, for development.
 //!
 //! `--midi NAME` connects only to ports whose name contains NAME (default: the first port that
 //! is not "Midi Through"). The debug log is `debug.log` in the config dir
@@ -13,11 +16,12 @@ use piano_practice::app::{self, App, MainWindow};
 use piano_practice::clock::RealClock;
 use piano_practice::controller::Controller;
 use piano_practice::debug_log;
+use piano_practice::library::Library;
 use piano_practice::midi::MidiSink;
 use piano_practice::practice_session::SessionOptions;
 use slint::ComponentHandle;
 
-const USAGE: &str = "usage: piano-practice [SCORE] [--midi NAME] [--no-midi] [--fullscreen]";
+const USAGE: &str = "usage: piano-practice [--midi NAME] [--no-midi] [--fullscreen] [SCORE (development: open a file directly)]";
 
 struct Args {
     score: Option<PathBuf>,
@@ -62,7 +66,9 @@ fn run(args: Args) -> Result<(), String> {
             }
         });
     });
-    let app = App::new(ui, controller, sink);
+    let library = Library::new(Library::default_dir().ok_or("no data directory for the library")?);
+    debug_log::line(&format!("[app] Library: {}", library.dir().display()));
+    let app = App::new(ui, controller, sink, library);
     if !args.no_midi {
         app.start_midi(args.midi);
     }

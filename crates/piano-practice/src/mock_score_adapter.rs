@@ -8,6 +8,9 @@ use crate::score_adapter::{Direction, NoteInfo, ScoreAdapter};
 #[derive(Clone, Debug, Default)]
 pub struct MockPosition {
     pub notes: Vec<NoteInfo>,
+    /// Score time in beats. The TS mock has none: left at 0 everywhere, every position is at
+    /// the same time.
+    pub beat: f64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -58,6 +61,11 @@ impl ScoreAdapter for MockScoreAdapter {
 
     fn is_cursor_at_end(&self) -> bool {
         self.cursor_pos >= self.positions.len()
+    }
+
+    /// Past the end: the last position's time.
+    fn cursor_timestamp_beats(&self) -> f64 {
+        self.positions.get(self.cursor_pos).or(self.positions.last()).map_or(0.0, |p| p.beat)
     }
 
     fn cursor_show(&mut self) {}

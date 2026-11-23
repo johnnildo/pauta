@@ -43,6 +43,61 @@ reusable where needed). GPL-3.0-only, like pauta-viewer, because of Slint.
    session clock, rfd file dialog (XDG portal), debug log appending with rotation. Bugs 11 and
    14 fixed, velocity not used (bug 10). Tests: controller end to end, headless window (PNGs),
    virtual ALSA port (skips without `/dev/snd/seq` access, as over ssh: not yet run).
+   Fixes after João's first session at the piano (22-Nov-2026, branch `app-fixes-1`):
+   - **Navigation while stopped** (DIVERGENCE): the measure buttons, j/k, J/K and Ctrl+G work
+     whenever a score is loaded; stopped, they only move the cursor (nothing judged). Start
+     begins at the cursor with the counts at 0 (`PracticeSession::start_at_cursor`; from the
+     beginning when the cursor is at the end), Restart from the beginning (`start`, as TS), Stop
+     leaves the cursor. A jump after completion makes the session idle there. Disabled buttons
+     are flat, darker and dimmed. Tests: `session_divergences.rs`, shell
+     `navigation_by_position_and_measure`.
+   - **Printed measure numbers**: status bar, debug log (`[P12 M4]`) and Ctrl+G use the score's
+     numbers (MusicXML `number`, else OSMD's `SourceMeasure.MeasureNumber`; a pickup is 0), and
+     the total is the last number. Read in the app (`pauta_score_adapter::measure_numbers`); pauta
+     is unchanged. Tests: `pickup-score.musicxml` (crate fixture), the nocturne.
+   - **Trills over several positions** (DIVERGENCE): a completed trill's pitches (±1, as TS)
+     stay tolerated at the next position, as TS, and on while the trilled note sounds (its
+     position's score time plus its duration); they end at the first later position at or after
+     the note's end. TS kept them until the next ornament or jump. `ScoreAdapter` gained
+     `cursor_timestamp_beats` (pauta: the cursor iterator's enrolled timestamp; mock:
+     `MockPosition::beat`, 0 by default, so the TS tests see no time and keep TS behaviour).
+     From the code, once a trill completes (the only way the cursor leaves its position) the TS
+     logic already tolerated its pitches at every later position, so the wrong F5/G5s in João's
+     session point to the F5 not being read as a trill then (no trill mark before the repair).
+     His session log was not on the box to confirm.
+   - **Trill marks**: pauta reports `OrnamentEnum::Trill` for the repaired F5s (MusicXML
+     measures 7, 15, 23). A bare `<wavy-line type="start">` without `<trill-mark/>` is not a
+     trill: pauta keeps the wavy line only for tab notes, so the app's adapter cannot see it
+     without reading the MusicXML itself.
+   - **Lag from key to cursor** (João felt it; his log showed the UI thread blocked about 55 ms
+     after each note, every window judged 100 ms after the last note was *handled*). Two
+     DIVERGENCEs: (a) green notes and wrong-note ellipses are drawn by the window over the
+     page images (`pauta_score_adapter::Mark`, Slint rectangles, only those near the viewport)
+     instead of being drawn into them, so a colour change no longer draws the page again; a
+     green note is its head only (TS also greened the stem, flag and accidentals at
+     completion); (b) the chord window's deadline uses the notes' event times, and a window
+     that completes the position closes `hand_on_gap_ms` (40 ms) after the completing note
+     instead of 100 ms after the last (an extra key within the gap is still wrong). Ornament
+     steps keep the 100 ms debounce. Measured by `tests/latency.rs` (nocturne, headless
+     1080 x 1920, release, i9-9900K): UI work per note-on 35 ms → under 0.1 ms, for the
+     advance 52 ms → 0.1 ms, last key to cursor moved 152 ms → 41 ms (median). The debug log
+     keeps `[perf] UI busy ...` per pump and `judged N ms after the last note` per window, to
+     check on the piano PC. The software renderer pays about 65 µs a frame per mark (headless);
+     a GPU renderer does not care.
+   - **Piece library** (João: no opening files directly; import pieces, then choose one): the
+     window starts on the library (`library.rs`, `dirs::data_dir()/piano-practice/library/`,
+     the folder injectable): big touch rows with title (`work-title`, else `movement-title`,
+     else the file name) and composer (`creator type="composer"`), sorted by composer then
+     title; Import picks one or more .musicxml/.xml/.mxl files (rfd, on its own thread with
+     the import), loads each with pauta before copying it, reports files that do not load and
+     skips duplicates (same content); Remove asks in a confirm box. The practice view's
+     Library button stops practising and goes back; Open and Ctrl+O are gone; `SCORE` on the
+     command line still opens a file (development). Tests: `library.rs`, `library_window.rs`
+     (headless, PNGs `library-portrait.png`, `library-remove.png`).
+   - The nocturne tests (`pauta_adapter.rs` `nocturne`, shell `the_nocturne_...`) read
+     `~/Documents/piano-scores/library/chopin-nocturne-op9-no2.musicxml` (or
+     `$PIANO_PRACTICE_NOCTURNE`) and skip without it: it is a MuseScore user's score, not in
+     the repo.
 3. **Sight-reading**: generator port (goldens from the TS generator with the same seeds), metronome
    click, timing window, note-recognition screen.
 4. **Polish**: settings persistence, Windows build check, packaging (AppImage / Windows installer).

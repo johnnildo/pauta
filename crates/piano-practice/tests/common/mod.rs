@@ -56,7 +56,12 @@ impl NoteExt for NoteInfo {
 }
 
 pub fn pos(notes: &[NoteInfo]) -> MockPosition {
-    MockPosition { notes: notes.to_vec() }
+    MockPosition { notes: notes.to_vec(), beat: 0.0 }
+}
+
+/// A position at score time `beat`.
+pub fn pos_at(beat: f64, notes: &[NoteInfo]) -> MockPosition {
+    MockPosition { notes: notes.to_vec(), beat }
 }
 
 /// A started session on a mock score and a mock clock.

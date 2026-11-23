@@ -21,6 +21,18 @@
 
 //!
 //! DIVERGENCE (APP-PLAN bug 14): `start` and `jump_to` drop the open chord window.
+//!
+//! DIVERGENCE (João, 22-Nov-2026, lag): the chord window's deadline is taken from the notes'
+//! event times, not from when they were handled, and a window whose notes complete the position
+//! closes `hand_on_gap_ms` after the completing note instead of a full debounce after the last
+//! (see `window_deadline`). TS restarted the debounce from handling time on every note.
+//!
+//! DIVERGENCE (João, 22-Nov-2026): `jump_to` moves the cursor while stopped too (TS only while
+//! practising), and [`PracticeSession::start_at_cursor`] starts from the cursor; `start` still
+//! starts from the beginning, as TS.
+//!
+//! DIVERGENCE (João, 22-Nov-2026): a completed trill's pitches stay tolerated at the next
+//! position, as TS, and on while the trilled note sounds, but no longer (see `SustainedTrill`).
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -144,6 +156,15 @@ struct Timing {
     current_beat_index: u32,
 }
 
+/// The pitches a completed trill keeps tolerated: at the next position, and on until the cursor
+/// reaches `end_beats`.
+#[derive(Clone, Debug, PartialEq)]
+struct SustainedTrill {
+    pitches: IndexSet<i32>,
+    /// Score time the trilled note ends: its position's time plus its duration, in beats.
+    end_beats: f64,
+}
+
 /// An ornament or a run of grace notes being played step by step.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OrnamentState {
@@ -158,6 +179,8 @@ pub struct OrnamentState {
     pub base_pitch: i32,
     pub is_trill: bool,
     pub is_grace: bool,
+    /// Score time the ornament's note ends, in beats.
+    pub end_beats: f64,
 }
 
 pub struct PracticeSession<S: ScoreAdapter> {
@@ -183,8 +206,10 @@ pub struct PracticeSession<S: ScoreAdapter> {
     chord_debounce: Duration,
     max_chord_window: Duration,
     hand_on_gap: Duration,
-    /// Cursor positions where measures start, for the log.
+    /// Cursor positions where measures start, and the measures' printed numbers, for the log.
     measure_starts: Vec<usize>,
+    measure_numbers: Vec<i64>,
+    sustained_trill: Option<SustainedTrill>,
     debounce_timer: Option<TimerId>,
     /// Clock time the open chord window opened, and of its last note.
     window_opened: Timestamp,
@@ -221,6 +246,8 @@ impl<S: ScoreAdapter> PracticeSession<S> {
             max_chord_window: millis(options.max_chord_window_ms.max(options.chord_debounce_ms)),
             hand_on_gap: millis(options.hand_on_gap_ms),
             measure_starts: Vec::new(),
+            measure_numbers: Vec::new(),
+            sustained_trill: None,
             debounce_timer: None,
             window_opened: Timestamp::ZERO,
             last_note_arrival: Timestamp::ZERO,
@@ -237,16 +264,18 @@ impl<S: ScoreAdapter> PracticeSession<S> {
         std::mem::take(&mut self.log)
     }
 
-    /// The cursor positions where measures start (`Score::measure_starts`), so that log lines
-    /// name the measure as well as the position: `[P12 M4]`.
-    pub fn set_measure_starts(&mut self, starts: Vec<usize>) {
+    /// The cursor positions where measures start (`Score::measure_starts`) and the measures'
+    /// printed numbers, so that log lines name the measure as well as the position: `[P12 M4]`.
+    /// Without numbers, measures are counted from 1.
+    pub fn set_measures(&mut self, starts: Vec<usize>, numbers: Vec<i64>) {
         self.measure_starts = starts;
+        self.measure_numbers = numbers;
     }
 
     fn log(&mut self, message: impl AsRef<str>) {
         let measure = match self.measure_starts.partition_point(|&s| s <= self.current_position) {
             0 => String::new(),
-            m => format!(" M{m}"),
+            m => format!(" M{}", self.measure_numbers.get(m - 1).copied().unwrap_or(m as i64)),
         };
         self.log.push(format!("[P{}{measure}] [practice] {}", self.current_position + 1, message.as_ref()));
     }
@@ -290,11 +319,22 @@ impl<S: ScoreAdapter> PracticeSession<S> {
 
     // --- Public API ---
 
+    /// Starts from the beginning (TS `start`).
     pub fn start(&mut self) {
+        self.begin(true);
+    }
+
+    /// Starts from the cursor's position, or from the beginning when the cursor is at the end.
+    /// Not in TS, whose Start always went back to the beginning.
+    pub fn start_at_cursor(&mut self) {
+        let at_end = self.score.is_cursor_at_end();
+        self.begin(at_end);
+    }
+
+    fn begin(&mut self, from_beginning: bool) {
         self.status = PracticeStatus::Waiting;
         self.correct_count = 0;
         self.incorrect_count = 0;
-        self.current_position = 0;
         self.matched_notes.clear();
         self.green_pitches.clear();
         self.currently_held.clear();
@@ -303,21 +343,29 @@ impl<S: ScoreAdapter> PracticeSession<S> {
         self.drop_chord_window();
         self.trill_upper_to_base.clear();
         self.tolerated_pitches.clear();
+        self.sustained_trill = None;
         self.ornament_state = None;
         self.score.remove_all_wrong_note_overlays();
         self.score.render();
         self.score.cursor_show();
-        self.score.cursor_reset();
-        self.log.push("[practice] Started".to_string());
+        if from_beginning {
+            self.current_position = 0;
+            self.score.cursor_reset();
+            self.log.push("[practice] Started".to_string());
+        } else {
+            self.log(format!("Started at position {}", self.current_position + 1));
+        }
         self.update_expected_notes();
         self.finish_if_at_end();
         self.notify_status();
     }
 
-    /// Moves the cursor to `position` (TS `jumpTo`; callers clamp below 0 themselves).
+    /// Moves the cursor to `position` (TS `jumpTo`; callers clamp below 0 themselves). While
+    /// stopped it only moves the cursor; a completed session becomes idle, to start from there.
     pub fn jump_to(&mut self, position: usize) {
-        if self.status != PracticeStatus::Waiting {
-            return;
+        // DIVERGENCE: TS returns unless practising.
+        if self.status == PracticeStatus::Complete {
+            self.status = PracticeStatus::Idle;
         }
         if position > self.current_position {
             while self.current_position < position && !self.score.is_cursor_at_end() {
@@ -346,6 +394,7 @@ impl<S: ScoreAdapter> PracticeSession<S> {
         self.score.remove_all_wrong_note_overlays();
         self.ornament_state = None;
         self.tolerated_pitches.clear();
+        self.sustained_trill = None;
         self.trill_upper_to_base.clear();
         self.update_expected_notes();
         self.score.scroll_cursor_into_view();
@@ -402,10 +451,27 @@ impl<S: ScoreAdapter> PracticeSession<S> {
             self.on_chord_window_closed();
             return;
         }
-        // DIVERGENCE (bug 11): TS restarts the full debounce on every note, so a steady stream
-        // (a fast trill) never closes the window.
-        let cap = (self.window_opened + self.max_chord_window).saturating_duration_since(now);
-        self.debounce_timer = Some(self.clock.set_timeout(self.chord_debounce.min(cap)));
+        self.debounce_timer = Some(self.clock.set_timeout(self.window_deadline().saturating_duration_since(now)));
+    }
+
+    /// When the open chord window closes. DIVERGENCE (lag): a complete position closes
+    /// `hand_on_gap` after its completing note (an extra key within the gap still makes it
+    /// wrong), anything else `chord_debounce` after its last note, both from the notes' event
+    /// times (handling lags them by the UI thread's work). DIVERGENCE (bug 11): never later than
+    /// `max_chord_window` after the window opened; TS restarts the full debounce on every note,
+    /// so a steady stream (a fast trill) never closes it.
+    fn window_deadline(&self) -> Timestamp {
+        let times = &self.note_on_times;
+        let in_step = times.len() == self.note_on_buffer.len() && !times.is_empty();
+        let last = if in_step { times[times.len() - 1] } else { self.last_note_arrival };
+        let mut deadline = last + self.chord_debounce;
+        if in_step
+            && self.ornament_state.is_none()
+            && let Some(k) = self.completing_note(&self.note_on_buffer)
+        {
+            deadline = deadline.min(times[k] + self.hand_on_gap.min(self.chord_debounce));
+        }
+        deadline.min(self.window_opened + self.max_chord_window)
     }
 
     pub fn note_off(&mut self, pitch: i32, _at: Timestamp) {
@@ -458,6 +524,7 @@ impl<S: ScoreAdapter> PracticeSession<S> {
             self.expected_pitches.clear();
             self.trill_upper_to_base.clear();
             self.ornament_state = None;
+            self.end_sustained_trill();
 
             let notes = self.score.notes_at_cursor();
             self.staff_map = notes.iter().filter(|n| !n.is_rest).map(|n| (n.midi_pitch, n.staff_index)).collect();
@@ -508,6 +575,7 @@ impl<S: ScoreAdapter> PracticeSession<S> {
                     base_pitch: seq.base_pitch,
                     is_trill: seq.is_trill,
                     is_grace: false,
+                    end_beats: self.score.cursor_timestamp_beats() + note.duration_beats,
                 });
                 break;
             }
@@ -546,6 +614,7 @@ impl<S: ScoreAdapter> PracticeSession<S> {
                         matched_chord_pitches: IndexSet::new(),
                         is_trill: false,
                         is_grace: true,
+                        end_beats: self.score.cursor_timestamp_beats(),
                     });
                 }
             }
@@ -567,6 +636,18 @@ impl<S: ScoreAdapter> PracticeSession<S> {
             }
             return;
         }
+    }
+
+    /// Stops tolerating a completed trill's pitches once the cursor is at or after the trilled
+    /// note's end.
+    fn end_sustained_trill(&mut self) {
+        let Some(t) = &self.sustained_trill else { return };
+        if self.score.cursor_timestamp_beats() < t.end_beats - 1e-9 {
+            return;
+        }
+        let t = self.sustained_trill.take().expect("checked above");
+        self.tolerated_pitches.retain(|p| !t.pitches.contains(p));
+        self.log(format!("Trill over, no longer tolerating [{}]", pitch_names(t.pitches.iter().copied())));
     }
 
     /// DIVERGENCE: TS leaves the session waiting at the end when the last positions were skipped
@@ -603,16 +684,21 @@ impl<S: ScoreAdapter> PracticeSession<S> {
     /// complete it: up to the completing note, and the notes less than `hand_on_gap` after it.
     /// `None` while the position is not complete.
     fn completing_prefix(&self, note_buffer: &[i32], times: &[Timestamp]) -> Option<usize> {
-        let mut seen = IndexSet::new();
-        let k = note_buffer.iter().enumerate().find_map(|(k, &p)| {
-            seen.insert(p);
-            (evaluate_chord_window(&seen, self.practice_state()) == EvalResult::Matched).then_some(k)
-        })?;
+        let k = self.completing_note(note_buffer)?;
         if times.len() != note_buffer.len() {
             return Some(k + 1);
         }
         let until = times[k] + self.hand_on_gap;
         Some(k + 1 + times[k + 1..].iter().take_while(|&&t| t < until).count())
+    }
+
+    /// The index of the note that completes the current position, if the window's notes do.
+    fn completing_note(&self, note_buffer: &[i32]) -> Option<usize> {
+        let mut seen = IndexSet::new();
+        note_buffer.iter().enumerate().find_map(|(k, &p)| {
+            seen.insert(p);
+            (evaluate_chord_window(&seen, self.practice_state()) == EvalResult::Matched).then_some(k)
+        })
     }
 
     fn on_chord_window_closed(&mut self) {
@@ -652,11 +738,18 @@ impl<S: ScoreAdapter> PracticeSession<S> {
             }
         }
         let played_pitches: IndexSet<i32> = note_buffer.iter().copied().collect();
+        // for the lag between the last key and the judgement (the cursor moves right after)
+        let judged = match note_times.last() {
+            Some(&t) if note_times.len() == note_buffer.len() => {
+                format!(" | judged {:.0} ms after the last note", self.clock.now().ms_since(t))
+            }
+            _ => String::new(),
+        };
 
         let result = evaluate_chord_window(&played_pitches, self.practice_state());
         let played = split_by_staff(played_pitches.iter().copied(), &self.staff_map);
         let expected = split_by_staff(self.expected_pitches.iter().copied(), &self.staff_map);
-        self.log(format!("Played: {played} | Expected: {expected}"));
+        self.log(format!("Played: {played} | Expected: {expected}{judged}"));
         if result == EvalResult::Ignored {
             self.log("Only tolerated pitches, ignoring");
             return;
@@ -749,8 +842,7 @@ impl<S: ScoreAdapter> PracticeSession<S> {
             self.on_chord_window_closed();
             return;
         }
-        let delay = (self.last_note_arrival + self.chord_debounce).saturating_duration_since(now);
-        self.debounce_timer = Some(self.clock.set_timeout(delay));
+        self.debounce_timer = Some(self.clock.set_timeout(self.window_deadline().saturating_duration_since(now)));
     }
 
     fn flag_wrong_notes(&mut self, wrong_pitches: &[i32]) {
@@ -890,6 +982,7 @@ impl<S: ScoreAdapter> PracticeSession<S> {
         let os = self.ornament_state.clone().expect("ornament state set");
 
         self.tolerated_pitches.clear();
+        self.sustained_trill = None;
 
         if os.is_grace {
             // grace notes done: now the main notes
@@ -932,6 +1025,17 @@ impl<S: ScoreAdapter> PracticeSession<S> {
         self.ornament_state = None;
         self.score.color_all_notes_at_cursor(GREEN);
         self.advance_cursor();
+
+        // DIVERGENCE: TS keeps these tolerated until the next ornament or jump, wherever that is.
+        // Here they last at the next position, as TS, and on while the trilled note sounds (the
+        // player trills on under the next positions' notes). Set after the advance, so that the
+        // next position keeps them even when the trilled note ends there.
+        if os.is_trill {
+            self.sustained_trill = Some(SustainedTrill {
+                pitches: os.sequence.iter().flat_map(|&p| [p, p - 1, p + 1]).collect(),
+                end_beats: os.end_beats,
+            });
+        }
     }
 
     fn evaluate_timing(&mut self) {

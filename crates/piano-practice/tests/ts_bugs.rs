@@ -82,8 +82,9 @@ fn open_chord_window_is_dropped_on_jump() {
 
 /// The other half of bug 11: TS restarts the debounce on every note, so a steady stream (here
 /// a scale at 80 ms per note, under the 100 ms debounce) keeps one window open until it stops.
-/// Each position is now judged as soon as a note comes after the ones completing it, so the
-/// scale is credited as it is played, not all at once at the end.
+/// Each position is now judged as soon as a note comes after the ones completing it, or the
+/// hand-on gap (40 ms) after its completing note (the lag fix), so the scale is credited as it is
+/// played, not all at once at the end.
 #[test]
 fn a_steady_stream_of_notes_does_not_keep_the_window_open() {
     let scale = [60, 62, 64, 65, 67, 69, 71, 72, 74, 76];
@@ -94,7 +95,7 @@ fn a_steady_stream_of_notes_does_not_keep_the_window_open() {
         h.tick(80.0);
         position_at.push(h.session.current_position);
     }
-    assert_eq!(position_at, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], "credited while playing");
+    assert_eq!(position_at, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], "credited while playing");
     h.flush();
     assert_eq!((h.session.correct_count, h.session.incorrect_count), (10, 0));
     assert_eq!(h.session.current_position, 10);
@@ -157,11 +158,12 @@ fn handing_on_keeps_wrong_notes_and_drops_bounces() {
 fn a_slowly_rolled_chord_is_one_window() {
     let chord = [41, 45, 48, 53, 57, 60, 65, 69, 72];
     let mut h = setup(vec![pos(&chord.map(note)), pos(&[note(77)])], 0);
-    for p in chord {
-        h.note_on(p);
+    for p in &chord[..chord.len() - 1] {
+        h.note_on(*p);
         h.tick(95.0);
     }
     assert_eq!(h.session.current_position, 0, "760 ms later the window is still open");
+    h.note_on(chord[chord.len() - 1]);
     h.flush();
     assert_eq!((h.session.correct_count, h.session.incorrect_count, h.session.current_position), (1, 0, 1));
 }

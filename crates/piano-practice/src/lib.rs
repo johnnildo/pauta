@@ -8,6 +8,7 @@ pub mod clock;
 pub mod controller;
 pub mod debug_log;
 pub mod letter_practice;
+pub mod library;
 pub mod metronome;
 pub mod midi;
 pub mod midi_input;

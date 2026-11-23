@@ -2,7 +2,6 @@
 //! toolbar and keyboard actions, and the texts the window shows (`app.rs` draws them). The TS
 //! counterpart is the wiring in `src/renderer/app.ts`.
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -13,13 +12,14 @@ use crate::clock::{Clock, RealClock};
 use crate::debug_log;
 use crate::midi::MidiMessage;
 use crate::midi_input::{NoteEvent, note_event};
-use crate::pauta_score_adapter::PautaScoreAdapter;
+use crate::pauta_score_adapter::{Mark, PautaScoreAdapter, measure_numbers};
 use crate::practice_session::{PracticeSession, PracticeStatus, SessionEvent, SessionOptions, pitch_name};
 use crate::score_adapter::{GREEN, ScoreAdapter};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
-    /// Start when idle or complete, stop while practising (Space, the toolbar).
+    /// Start from the cursor when idle (from the beginning when complete), stop while
+    /// practising (Space, the toolbar).
     StartStop,
     /// Start again from the beginning.
     Restart,
@@ -27,8 +27,8 @@ pub enum Action {
     NextPosition,
     PreviousMeasure,
     NextMeasure,
-    /// 1-based.
-    GoToMeasure(usize),
+    /// The measure with this printed number (a pickup is 0).
+    GoToMeasure(i64),
 }
 
 pub struct Loaded {
@@ -36,6 +36,8 @@ pub struct Loaded {
     pub path: PathBuf,
     /// Cursor positions where measures start.
     pub measure_starts: Vec<usize>,
+    /// The printed number of each measure in `measure_starts`.
+    pub measure_numbers: Vec<i64>,
     flats: bool,
 }
 
@@ -48,17 +50,39 @@ impl Loaded {
         self.session.score_mut().score_mut()
     }
 
-    /// 1-based measure of a cursor position.
-    pub fn measure_of(&self, position: usize) -> usize {
-        self.measure_starts.partition_point(|&s| s <= position).max(1)
+    /// Index in `measure_starts` of the measure a cursor position is in.
+    pub fn measure_index_of(&self, position: usize) -> usize {
+        self.measure_starts.partition_point(|&s| s <= position).saturating_sub(1)
+    }
+
+    /// The printed number of the measure a cursor position is in.
+    pub fn measure_of(&self, position: usize) -> i64 {
+        self.measure_numbers.get(self.measure_index_of(position)).copied().unwrap_or(0)
+    }
+
+    /// The last printed measure number.
+    pub fn last_measure(&self) -> i64 {
+        self.measure_numbers.last().copied().unwrap_or(0)
+    }
+
+    /// Where the measure printed `n` starts: the first measure numbered `n`, else the first
+    /// numbered above it, else the last measure.
+    pub fn measure_start(&self, n: i64) -> usize {
+        let index = self
+            .measure_numbers
+            .iter()
+            .position(|&m| m == n)
+            .or_else(|| self.measure_numbers.iter().position(|&m| m > n))
+            .unwrap_or(self.measure_numbers.len().saturating_sub(1));
+        self.measure_starts.get(index).copied().unwrap_or(0)
     }
 }
 
 /// What changed for the window since the last [`Controller::take_changes`].
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Changes {
-    /// Pages whose colours or overlays changed.
-    pub dirty_pages: BTreeSet<usize>,
+    /// The green notes or wrong-note ellipses changed (`PautaScoreAdapter::marks`).
+    pub marks: bool,
     /// The practice logic asked for the cursor to be scrolled into view.
     pub scroll: bool,
 }
@@ -93,7 +117,7 @@ impl Controller {
             clock,
             options,
             loaded: None,
-            message: "Open a score to practice (Ctrl+O)".to_string(),
+            message: "Choose a piece in the library".to_string(),
             result: String::new(),
             result_is_wrong: false,
             last_correct: 0,
@@ -114,18 +138,21 @@ impl Controller {
             score.cursor_show();
             score.cursor_reset();
             let measure_starts = score.measure_starts().to_vec();
+            let measure_numbers = measure_numbers(&mut score);
             let flats = score.key_signature_fifths() < 0;
             let clock: Rc<dyn crate::clock::Clock> = self.clock.clone();
             let mut session = PracticeSession::new(PautaScoreAdapter::new(score), clock, self.options.clone());
-            session.set_measure_starts(measure_starts.clone());
-            Ok::<_, String>(Loaded { session, path: path.to_path_buf(), measure_starts, flats })
+            session.set_measures(measure_starts.clone(), measure_numbers.clone());
+            Ok::<_, String>(Loaded { session, path: path.to_path_buf(), measure_starts, measure_numbers, flats })
         })();
         match result {
             Ok(loaded) => {
                 debug_log::line(&format!(
-                    "[app] Loaded {} ({} measures, {} page(s))",
+                    "[app] Loaded {} ({} measures, numbered {} to {}, {} page(s))",
                     path.display(),
                     loaded.measure_starts.len(),
+                    loaded.measure_numbers.first().copied().unwrap_or(0),
+                    loaded.last_measure(),
                     loaded.score().page_count()
                 ));
                 if let Some(old) = &mut self.loaded {
@@ -147,6 +174,13 @@ impl Controller {
         }
     }
 
+    /// Stops practising, if practising.
+    pub fn stop(&mut self) {
+        if self.status() == Some(PracticeStatus::Waiting) {
+            self.action(Action::StartStop);
+        }
+    }
+
     pub fn status(&self) -> Option<PracticeStatus> {
         self.loaded.as_ref().map(|l| l.session.status)
     }
@@ -154,6 +188,10 @@ impl Controller {
     pub fn action(&mut self, action: Action) {
         use crate::score_adapter::Direction;
         let Some(l) = &mut self.loaded else { return };
+        let goto = match action {
+            Action::GoToMeasure(n) => l.measure_start(n),
+            _ => 0,
+        };
         let s = &mut l.session;
         let waiting = s.status == PracticeStatus::Waiting;
         let position = s.current_position;
@@ -163,22 +201,26 @@ impl Controller {
                 s.stop();
                 None
             }
-            Action::StartStop | Action::Restart => {
-                debug_log::line("[app] Start");
+            Action::StartStop => {
+                debug_log::line(&format!("[app] Start at position {}", position + 1));
+                s.start_at_cursor();
+                self.result.clear();
+                self.last_correct = 0;
+                None
+            }
+            Action::Restart => {
+                debug_log::line("[app] Restart");
                 s.start();
                 self.result.clear();
                 self.last_correct = 0;
                 None
             }
-            // as TS: navigation only while practising
-            _ if !waiting => return,
+            // DIVERGENCE: TS navigates only while practising; stopped, this moves the cursor
             Action::PreviousPosition => Some(position.saturating_sub(1)),
             Action::NextPosition => Some(position + 1),
             Action::PreviousMeasure => Some(s.score_mut().measure_start_position(position, Direction::Prev)),
             Action::NextMeasure => Some(s.score_mut().measure_start_position(position, Direction::Next)),
-            Action::GoToMeasure(n) => {
-                Some(l.measure_starts.get(n.max(1) - 1).or(l.measure_starts.last()).copied().unwrap_or(0))
-            }
+            Action::GoToMeasure(_) => Some(goto),
         };
         if let Some(to) = target {
             debug_log::line(&format!("[app] {action:?}: to position {}", to + 1));
@@ -255,11 +297,16 @@ impl Controller {
         }
     }
 
-    /// Pages to draw again and a scroll request, since the last call.
+    /// Changed marks and a scroll request, since the last call.
     pub fn take_changes(&mut self) -> Changes {
         let Some(l) = &mut self.loaded else { return Changes::default() };
         let adapter = l.session.score_mut();
-        Changes { dirty_pages: adapter.take_dirty_pages(), scroll: adapter.take_scroll_request() }
+        Changes { marks: adapter.take_marks_changed(), scroll: adapter.take_scroll_request() }
+    }
+
+    /// The marks to draw over the pages.
+    pub fn marks(&self) -> Vec<Mark> {
+        self.loaded.as_ref().map(|l| l.session.score().marks()).unwrap_or_default()
     }
 
     /// Lays the score out again for a new width: the cursor goes back to its position and the
@@ -285,7 +332,6 @@ impl Controller {
         for p in wrongs {
             adapter.show_wrong_note_overlay(p);
         }
-        adapter.take_dirty_pages();
         Ok(())
     }
 
@@ -301,7 +347,7 @@ impl Controller {
             };
         };
         let s = &l.session;
-        let total = l.measure_starts.len();
+        let total = l.last_measure();
         let state = match s.status {
             PracticeStatus::Idle => self.message.clone(),
             PracticeStatus::Waiting => format!("Practising   ✓ {}   ✗ {}", s.correct_count, s.incorrect_count),
@@ -312,7 +358,7 @@ impl Controller {
             title: format!("{name} — Piano Practice"),
             start_label: if s.status == PracticeStatus::Waiting { "Stop" } else { "Start" }.to_string(),
             can_start: true,
-            can_navigate: s.status == PracticeStatus::Waiting,
+            can_navigate: true,
             position: format!("Measure {} / {total}", l.measure_of(s.current_position)),
             state,
             result: self.result.clone(),
