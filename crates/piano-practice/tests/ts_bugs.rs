@@ -60,12 +60,43 @@ fn grazed_key_inside_a_chord_is_not_a_wrong_note() {
     let mut h = setup(vec![pos(&[note(60), note(64), note(67)]), pos(&[note(72)])], 0);
     let mut input = NoteInput::default();
     for (pitch, velocity) in [(60, 70), (62, 11), (64, 66), (67, 72)] {
-        if let Some(NoteEvent::On { pitch, at, .. }) = input.message(&[0x90, pitch, velocity], h.clock.now()) {
-            h.session.note_on(pitch, at);
+        if let Some(NoteEvent::On { pitch, velocity, at }) = input.message(&[0x90, pitch, velocity], h.clock.now()) {
+            h.session.note_on_with_velocity(pitch, velocity, at);
         }
     }
     h.flush();
     assert_eq!((h.session.correct_count, h.session.incorrect_count), (1, 0));
+    // the grazed key's release is ignored too
+    h.session.note_off(62, h.clock.now());
+}
+
+/// A flat velocity floor drops notes João means (19-Apr log: C5 at 17 inside a five-note chord):
+/// an expected note counts at any velocity, and completes its chord.
+#[test]
+fn a_soft_expected_chord_note_completes_the_chord() {
+    let mut h = setup(vec![pos(&[note(53), note(60), note(65), note(69), note(72)]), pos(&[note(74)])], 0);
+    for (pitch, velocity) in [(53, 48), (60, 15), (65, 40), (69, 8), (72, 17)] {
+        let at = h.clock.now();
+        h.session.note_on_with_velocity(pitch, velocity, at);
+    }
+    h.flush();
+    assert_eq!((h.session.correct_count, h.session.incorrect_count, h.session.current_position), (1, 0, 1));
+}
+
+/// A soft wrong note alone makes no wrong attempt, and leaves no overlay.
+#[test]
+fn a_soft_wrong_note_makes_no_wrong_attempt() {
+    let mut h = setup(vec![pos(&[note(66)]), pos(&[note(74)])], 0);
+    let at = h.clock.now();
+    h.session.note_on_with_velocity(67, 13, at);
+    h.flush();
+    assert_eq!((h.session.correct_count, h.session.incorrect_count, h.session.current_position), (0, 0, 0));
+    assert!(h.session.wrong_notes.is_empty());
+    // at the floor it is a wrong note again
+    let at = h.clock.now();
+    h.session.note_on_with_velocity(67, 20, at);
+    h.flush();
+    assert_eq!(h.session.incorrect_count, 1);
 }
 
 /// TS judges a chord window against the current position only. Two positions played less than
@@ -98,8 +129,8 @@ fn open_chord_window_is_dropped_on_jump() {
 
 /// The other half of bug 11: TS restarts the debounce on every note, so a steady stream (here
 /// a scale at 80 ms per note, under the 100 ms debounce) keeps one window open until it stops.
-/// Windows now close 300 ms after their first note at the latest, and the scale is credited as
-/// it is played, not all at once at the end.
+/// Each position is now judged as soon as a note comes after the ones completing it, so the
+/// scale is credited as it is played, not all at once at the end.
 #[test]
 fn a_steady_stream_of_notes_does_not_keep_the_window_open() {
     let scale = [60, 62, 64, 65, 67, 69, 71, 72, 74, 76];
@@ -110,7 +141,7 @@ fn a_steady_stream_of_notes_does_not_keep_the_window_open() {
         h.tick(80.0);
         position_at.push(h.session.current_position);
     }
-    assert!(position_at[4] >= 3, "credited while playing: {position_at:?}");
+    assert_eq!(position_at, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], "credited while playing");
     h.flush();
     assert_eq!((h.session.correct_count, h.session.incorrect_count), (10, 0));
     assert_eq!(h.session.current_position, 10);
@@ -165,6 +196,21 @@ fn handing_on_keeps_wrong_notes_and_drops_bounces() {
     h.note_on(67);
     h.flush();
     assert_eq!((h.session.correct_count, h.session.incorrect_count, h.session.current_position), (2, 0, 2));
+}
+
+/// A rolled chord (up to 800 ms on João's piano, the notes closer than the debounce) stays one
+/// window.
+#[test]
+fn a_slowly_rolled_chord_is_one_window() {
+    let chord = [41, 45, 48, 53, 57, 60, 65, 69, 72];
+    let mut h = setup(vec![pos(&chord.map(note)), pos(&[note(77)])], 0);
+    for p in chord {
+        h.note_on(p);
+        h.tick(95.0);
+    }
+    assert_eq!(h.session.current_position, 0, "760 ms later the window is still open");
+    h.flush();
+    assert_eq!((h.session.correct_count, h.session.incorrect_count, h.session.current_position), (1, 0, 1));
 }
 
 // ----------------------------------------------------------------- still as in TS

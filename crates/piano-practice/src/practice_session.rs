@@ -15,8 +15,13 @@
 //! session stays `waiting` at the end with nothing expected (see `finish_if_at_end`).
 //!
 //! DIVERGENCE (APP-PLAN bug 11): notes of a chord window that come after the notes completing
-//! the current position are handed on to the next position, and a window closes at the latest
-//! `max_chord_window_ms` after its first note (see `on_chord_window_closed`, `hand_on`).
+//! the current position are handed on to the next position, at once when they come (see
+//! `note_on_with_velocity`, `on_chord_window_closed`, `hand_on`); a window closes at the latest
+//! `max_chord_window_ms` after its first note.
+//!
+//! DIVERGENCE (velocity floor): TS counts every note-on. A note-on softer than
+//! `min_wrong_velocity` that is wrong for the current position is ignored (a grazed key); an
+//! expected one counts at any velocity (see `note_on_with_velocity`).
 //!
 //! DIVERGENCE (APP-PLAN bug 14): `start` and `jump_to` drop the open chord window.
 
@@ -26,6 +31,7 @@ use std::time::Duration;
 use indexmap::{IndexMap, IndexSet};
 
 use crate::clock::{Clock, TimerId, Timestamp, millis};
+use crate::midi_input::DEFAULT_MIN_VELOCITY;
 use crate::practice_engine::{EvalResult, PracticeState, evaluate_chord_window, get_ornament_sequence, has_sequence};
 use crate::score_adapter::{GREEN, ScoreAdapter};
 
@@ -58,16 +64,25 @@ pub enum SessionEvent {
 pub struct SessionOptions {
     pub chord_debounce_ms: f64,
     /// The longest a chord window stays open, from its first note, however many notes follow.
+    /// Rolled chords on João's piano take up to 800 ms, so keep it well above that.
     pub max_chord_window_ms: f64,
     /// Notes less than this after the note that completes a position still belong to its chord
     /// (an extra key struck with it is a wrong chord, a key bouncing is nothing); later ones are
     /// handed on to the next position.
     pub hand_on_gap_ms: f64,
+    /// A note-on softer than this that is wrong for the current position is a grazed key and
+    /// ignored; expected notes count at any velocity.
+    pub min_wrong_velocity: u8,
 }
 
 impl Default for SessionOptions {
     fn default() -> Self {
-        SessionOptions { chord_debounce_ms: 100.0, max_chord_window_ms: 300.0, hand_on_gap_ms: 40.0 }
+        SessionOptions {
+            chord_debounce_ms: 100.0,
+            max_chord_window_ms: 1500.0,
+            hand_on_gap_ms: 40.0,
+            min_wrong_velocity: DEFAULT_MIN_VELOCITY,
+        }
     }
 }
 
@@ -176,6 +191,11 @@ pub struct PracticeSession<S: ScoreAdapter> {
     chord_debounce: Duration,
     max_chord_window: Duration,
     hand_on_gap: Duration,
+    min_wrong_velocity: u8,
+    /// Keys whose note-on was ignored as too soft: their note-off is ignored too.
+    ignored_soft: IndexSet<i32>,
+    /// Cursor positions where measures start, for the log.
+    measure_starts: Vec<usize>,
     debounce_timer: Option<TimerId>,
     /// Clock time the open chord window opened, and of its last note.
     window_opened: Timestamp,
@@ -211,6 +231,9 @@ impl<S: ScoreAdapter> PracticeSession<S> {
             chord_debounce: millis(options.chord_debounce_ms),
             max_chord_window: millis(options.max_chord_window_ms.max(options.chord_debounce_ms)),
             hand_on_gap: millis(options.hand_on_gap_ms),
+            min_wrong_velocity: options.min_wrong_velocity,
+            ignored_soft: IndexSet::new(),
+            measure_starts: Vec::new(),
             debounce_timer: None,
             window_opened: Timestamp::ZERO,
             last_note_arrival: Timestamp::ZERO,
@@ -227,8 +250,18 @@ impl<S: ScoreAdapter> PracticeSession<S> {
         std::mem::take(&mut self.log)
     }
 
+    /// The cursor positions where measures start (`Score::measure_starts`), so that log lines
+    /// name the measure as well as the position: `[P12 M4]`.
+    pub fn set_measure_starts(&mut self, starts: Vec<usize>) {
+        self.measure_starts = starts;
+    }
+
     fn log(&mut self, message: impl AsRef<str>) {
-        self.log.push(format!("[P{}] [practice] {}", self.current_position + 1, message.as_ref()));
+        let measure = match self.measure_starts.partition_point(|&s| s <= self.current_position) {
+            0 => String::new(),
+            m => format!(" M{m}"),
+        };
+        self.log.push(format!("[P{}{measure}] [practice] {}", self.current_position + 1, message.as_ref()));
     }
 
     /// Drops the open chord window, unjudged.
@@ -341,10 +374,28 @@ impl<S: ScoreAdapter> PracticeSession<S> {
         self.notify_status();
     }
 
+    /// A note-on at full velocity (the TS tests' `noteOn`).
     pub fn note_on(&mut self, pitch: i32, at: Timestamp) {
+        self.note_on_with_velocity(pitch, 127, at);
+    }
+
+    pub fn note_on_with_velocity(&mut self, pitch: i32, velocity: u8, at: Timestamp) {
         if self.status != PracticeStatus::Waiting {
             return;
         }
+
+        // DIVERGENCE (velocity floor): grazed keys send note-ons at velocity 8-13, but so do soft
+        // notes João means (a chord note at 17, a held C4 at 15), so velocity alone cannot tell
+        // them apart: only a soft note that is wrong here is dropped.
+        if velocity < self.min_wrong_velocity
+            && !self.expected_pitches.contains(&pitch)
+            && !self.trill_upper_to_base.contains_key(&pitch)
+        {
+            self.ignored_soft.insert(pitch);
+            self.log(format!("Ignored soft wrong note {} vel={velocity}", pitch_name(pitch)));
+            return;
+        }
+        self.ignored_soft.shift_remove(&pitch);
 
         self.currently_held.insert(pitch);
         let now = self.clock.now();
@@ -371,6 +422,15 @@ impl<S: ScoreAdapter> PracticeSession<S> {
         if let Some(id) = self.debounce_timer.take() {
             self.clock.clear_timeout(id);
         }
+        // DIVERGENCE (bug 11): once notes come after the ones completing this position, nothing
+        // can change its result: judge it now and hand the rest on, so a fast passage is credited
+        // as it is played.
+        if self.ornament_state.is_none()
+            && self.completing_prefix(&self.note_on_buffer, &self.note_on_times).is_some_and(|n| n < self.note_on_buffer.len())
+        {
+            self.on_chord_window_closed();
+            return;
+        }
         // DIVERGENCE (bug 11): TS restarts the full debounce on every note, so a steady stream
         // (a fast trill) never closes the window.
         let cap = (self.window_opened + self.max_chord_window).saturating_duration_since(now);
@@ -378,7 +438,7 @@ impl<S: ScoreAdapter> PracticeSession<S> {
     }
 
     pub fn note_off(&mut self, pitch: i32, _at: Timestamp) {
-        if self.status != PracticeStatus::Waiting {
+        if self.status != PracticeStatus::Waiting || self.ignored_soft.shift_remove(&pitch) {
             return;
         }
 
@@ -674,7 +734,10 @@ impl<S: ScoreAdapter> PracticeSession<S> {
                     self.hand_on(leftovers, leftover_times);
                 }
             },
-            EvalResult::Partial { .. } | EvalResult::Ignored => {}
+            EvalResult::Partial { matched, total } => {
+                self.log(format!("Partial ({matched}/{total}), not advancing"));
+            }
+            EvalResult::Ignored => {}
         }
 
         // windows don't accumulate: the next attempt starts afresh

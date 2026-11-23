@@ -1,12 +1,16 @@
-//! Raw MIDI to note events, from `onMidiMessage` in `src/renderer/app.ts`, plus a velocity floor.
+//! Raw MIDI to note events, from `onMidiMessage` in `src/renderer/app.ts`, with an optional hard
+//! velocity floor.
 //!
-//! DIVERGENCE: TS passes every note-on to the practice logic. On João's piano a grazed key sends
-//! a note-on at velocity 8-13 inside chords, which practice mode counts as a wrong note (and
-//! then wants the whole chord again). Note-ons below `min_velocity` are dropped, with their
-//! note-offs.
+//! On João's piano a grazed key sends a note-on at velocity 8-13 inside chords, which TS practice
+//! mode counts as a wrong note. But notes he means come that soft too (19-Apr log: a chord note
+//! at 17, a held C4 at 15, A4 at 8), so the floor that matters is the session's: a soft note
+//! counts when it is expected and is dropped only when it is wrong
+//! (`SessionOptions::min_wrong_velocity`, default [`DEFAULT_MIN_VELOCITY`]). `NoteInput`'s own
+//! `min_velocity` drops note-ons whatever they are; it is 0 (off) by default.
 
 use crate::clock::Timestamp;
 
+/// The velocity below which a wrong note is taken for a grazed key.
 pub const DEFAULT_MIN_VELOCITY: u8 = 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,7 +27,7 @@ pub struct NoteInput {
 
 impl Default for NoteInput {
     fn default() -> Self {
-        NoteInput::new(DEFAULT_MIN_VELOCITY)
+        NoteInput::new(0)
     }
 }
 
@@ -76,8 +80,8 @@ mod tests {
     }
 
     #[test]
-    fn drops_grazed_keys_and_their_release() {
-        let mut input = NoteInput::default();
+    fn drops_soft_keys_and_their_release() {
+        let mut input = NoteInput::new(DEFAULT_MIN_VELOCITY);
         let at = Timestamp(0);
         assert_eq!(input.message(&[0x90, 62, 11], at), None);
         assert_eq!(input.message(&[0x80, 62, 0], at), None);
