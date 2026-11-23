@@ -1,7 +1,7 @@
 [package]
 name = "piano-practice"
-description = "Piano practice app on pauta: practice core (score adapter, practice session, note recognition, metronome)"
-# Same licence as pauta-viewer, whose Slint window the app shell will use (slice 2).
+description = "Piano practice app on pauta: practise MusicXML scores on a MIDI piano"
+# Same licence as pauta-viewer: the window is Slint under its GPLv3 option.
 license = "GPL-3.0-only"
 version.workspace = true
 edition.workspace = true
@@ -10,3 +10,9 @@ publish.workspace = true
 [dependencies]
 pauta = { path = "../pauta" }
 indexmap = "2"
+pauta-viewer = { path = "../pauta-viewer" }
+slint = "=1.19.0"
+midir = "0.10"
+dirs = "6"
+# The XDG desktop portal on Linux (D-Bus, no GTK), the common dialog on Windows.
+rfd = { version = "0.16", default-features = false, features = ["xdg-portal", "async-std"] }

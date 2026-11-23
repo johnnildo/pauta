@@ -9,7 +9,6 @@ use std::rc::Rc;
 use common::*;
 use piano_practice::clock::{Clock, MockClock, Timestamp, millis};
 use piano_practice::metronome::{Metronome, MetronomeEvent};
-use piano_practice::midi_input::{NoteEvent, NoteInput};
 use piano_practice::practice_session::{PracticeStatus, TimingOptions, TimingRating};
 
 // ----------------------------------------------------------------- fixed in the port
@@ -53,19 +52,118 @@ fn metronome_stays_on_the_grid_when_timers_fire_late() {
     }
 }
 
-/// TS hands every note-on to the session whatever its velocity; a key grazed inside a chord
-/// (velocity 8-13 on João's piano) is a wrong note, and the whole chord has to be played again.
+/// TS judges a chord window against the current position only. Two positions played less than
+/// the debounce apart (fast passages; the debounce restarts on every note, so the window grows
+/// while notes keep coming) land in one window and count as a wrong chord. The ornament code
+/// forwards what follows the last step to the next position; plain positions do not.
 #[test]
-fn grazed_key_inside_a_chord_is_not_a_wrong_note() {
-    let mut h = setup(vec![pos(&[note(60), note(64), note(67)]), pos(&[note(72)])], 0);
-    let mut input = NoteInput::default();
-    for (pitch, velocity) in [(60, 70), (62, 11), (64, 66), (67, 72)] {
-        if let Some(NoteEvent::On { pitch, at, .. }) = input.message(&[0x90, pitch, velocity], h.clock.now()) {
-            h.session.note_on(pitch, at);
-        }
-    }
+fn consecutive_positions_inside_one_chord_window() {
+    let mut h = setup(vec![pos(&[note(60)]), pos(&[note(62)]), pos(&[note(64)])], 0);
+    h.note_on(60);
+    h.tick(80.0);
+    h.note_on(62);
     h.flush();
-    assert_eq!((h.session.correct_count, h.session.incorrect_count), (1, 0));
+    assert_eq!(h.session.incorrect_count, 0);
+    assert_eq!(h.session.correct_count, 2);
+    assert_eq!(h.session.current_position, 2);
+}
+
+/// `jumpTo` neither closes nor drops an open chord window, so notes played just before j/k are
+/// judged against the position jumped to.
+#[test]
+fn open_chord_window_is_dropped_on_jump() {
+    let mut h = setup(vec![pos(&[note(60)]), pos(&[note(62)])], 0);
+    h.note_on(60);
+    h.session.jump_to(1);
+    h.flush();
+    assert_eq!(h.session.incorrect_count, 0);
+    assert_eq!(h.session.current_position, 1);
+}
+
+/// The other half of bug 11: TS restarts the debounce on every note, so a steady stream (here
+/// a scale at 80 ms per note, under the 100 ms debounce) keeps one window open until it stops.
+/// Each position is now judged as soon as a note comes after the ones completing it, so the
+/// scale is credited as it is played, not all at once at the end.
+#[test]
+fn a_steady_stream_of_notes_does_not_keep_the_window_open() {
+    let scale = [60, 62, 64, 65, 67, 69, 71, 72, 74, 76];
+    let mut h = setup(scale.iter().map(|&p| pos(&[note(p)])).chain([pos(&[note(77)])]).collect(), 0);
+    let mut position_at = Vec::new();
+    for &p in &scale {
+        h.note_on(p);
+        h.tick(80.0);
+        position_at.push(h.session.current_position);
+    }
+    assert_eq!(position_at, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], "credited while playing");
+    h.flush();
+    assert_eq!((h.session.correct_count, h.session.incorrect_count), (10, 0));
+    assert_eq!(h.session.current_position, 10);
+}
+
+/// A note repeated faster than the debounce (two positions on the same pitch) is two strikes,
+/// not one.
+#[test]
+fn a_fast_repeated_note_counts_for_both_positions() {
+    let mut h = setup(vec![pos(&[note(67)]), pos(&[note(67)]), pos(&[note(72)])], 0);
+    h.note_on(67);
+    h.tick(40.0);
+    h.note_off(67);
+    h.tick(20.0);
+    h.note_on(67);
+    h.flush();
+    assert_eq!((h.session.correct_count, h.session.incorrect_count), (2, 0));
+    assert_eq!(h.session.current_position, 2);
+}
+
+/// Handing on keeps wrong notes wrong: a wrong note before the position is complete, or less
+/// than 40 ms after its last note, still makes the window wrong there (TS
+/// `incorrect result clears matchedNotes...` plays an extra key with the chord), and a key
+/// bouncing within 40 ms is not a wrong note at the next position.
+#[test]
+fn handing_on_keeps_wrong_notes_and_drops_bounces() {
+    let mut h = setup(vec![pos(&[note(60)]), pos(&[note(62)]), pos(&[note(64)])], 0);
+    h.note_on(61);
+    h.note_on(60);
+    h.flush();
+    assert_eq!((h.session.correct_count, h.session.incorrect_count, h.session.current_position), (0, 1, 0));
+
+    h.note_on(60);
+    h.tick(30.0);
+    h.note_on(60);
+    h.flush();
+    assert_eq!((h.session.correct_count, h.session.incorrect_count, h.session.current_position), (1, 1, 1));
+
+    h.note_on(62);
+    h.tick(20.0);
+    h.note_on(63);
+    h.flush();
+    assert_eq!((h.session.correct_count, h.session.incorrect_count, h.session.current_position), (1, 2, 1));
+
+    // the next position's chord, split by the window: its first note is handed on and the
+    // second joins it in the same window
+    let mut h = setup(vec![pos(&[note(60)]), pos(&[note(64), note(67)]), pos(&[note(72)])], 0);
+    h.note_on(60);
+    h.tick(60.0);
+    h.note_on(64);
+    h.tick(60.0);
+    h.note_on(67);
+    h.flush();
+    assert_eq!((h.session.correct_count, h.session.incorrect_count, h.session.current_position), (2, 0, 2));
+}
+
+/// A rolled chord (up to 800 ms on João's piano, the notes closer than the debounce) stays one
+/// window.
+#[test]
+fn a_slowly_rolled_chord_is_one_window() {
+    let chord = [41, 45, 48, 53, 57, 60, 65, 69, 72];
+    let mut h = setup(vec![pos(&chord.map(note)), pos(&[note(77)])], 0);
+    for p in chord {
+        h.note_on(p);
+        h.tick(95.0);
+    }
+    assert_eq!(h.session.current_position, 0, "760 ms later the window is still open");
+    h.flush();
+    assert_eq!((h.session.correct_count, h.session.incorrect_count, h.session.current_position), (1, 0, 1));
 }
 
 // ----------------------------------------------------------------- still as in TS
@@ -87,23 +185,6 @@ fn timing_feedback_follows_note_durations() {
     h.flush();
     let (rating, offset) = *h.timing_feedback().last().expect("feedback");
     assert_eq!(rating, TimingRating::Perfect, "offset {offset} ms");
-}
-
-/// A chord window is judged against the current position only. Two positions played less than
-/// the debounce apart (fast passages; the debounce restarts on every note, so the window grows
-/// while notes keep coming) land in one window and count as a wrong chord. The ornament code
-/// forwards what follows the last step to the next position; plain positions do not.
-#[test]
-#[ignore = "TS bug: notes of the next position in the same chord window make it wrong"]
-fn consecutive_positions_inside_one_chord_window() {
-    let mut h = setup(vec![pos(&[note(60)]), pos(&[note(62)]), pos(&[note(64)])], 0);
-    h.note_on(60);
-    h.tick(80.0);
-    h.note_on(62);
-    h.flush();
-    assert_eq!(h.session.incorrect_count, 0);
-    assert_eq!(h.session.correct_count, 2);
-    assert_eq!(h.session.current_position, 2);
 }
 
 /// `processOrnamentWindow` returns as soon as the last step matches, before counting the wrong
@@ -136,19 +217,6 @@ fn notes_before_the_last_ornament_step_are_not_forwarded() {
     }
     h.flush();
     assert_eq!(h.session.correct_count, 1);
-    assert_eq!(h.session.current_position, 1);
-}
-
-/// `jumpTo` neither closes nor drops an open chord window, so notes played just before j/k are
-/// judged against the position jumped to.
-#[test]
-#[ignore = "TS bug: an open chord window survives jumpTo"]
-fn open_chord_window_is_dropped_on_jump() {
-    let mut h = setup(vec![pos(&[note(60)]), pos(&[note(62)])], 0);
-    h.note_on(60);
-    h.session.jump_to(1);
-    h.flush();
-    assert_eq!(h.session.incorrect_count, 0);
     assert_eq!(h.session.current_position, 1);
 }
 

@@ -5,13 +5,22 @@
 //! Left out on purpose: sight-reading's beat-driven cursor (`autoAdvance`, `scheduleAutoAdvance`,
 //! the acceptance window in `noteOn`, the debounce flush before the beat). Slice 3 rebuilds it
 //! from timestamped input (APP-PLAN.md, "Known timing bugs"); `TimingOptions::auto_advance` and
-//! `timing_window_ms` are accepted but do nothing yet. Logging is left out too.
+//! `timing_window_ms` are accepted but do nothing yet.
 //!
-//! Callbacks become [`SessionEvent`]s, collected until the owner takes them. Note input carries
-//! the event's timestamp; practice mode only uses it for the timing feedback.
+//! Callbacks become [`SessionEvent`]s, collected until the owner takes them; the TS console lines
+//! (`[P3] [practice] ...`) are collected the same way for the debug log ([`PracticeSession::take_log`]).
+//! Note input carries the event's timestamp; practice mode only uses it for the timing feedback.
 //!
 //! DIVERGENCE: a score whose last positions are rests or tied continuations completes; the TS
 //! session stays `waiting` at the end with nothing expected (see `finish_if_at_end`).
+//!
+//! DIVERGENCE (APP-PLAN bug 11): notes of a chord window that come after the notes completing
+//! the current position are handed on to the next position, at once when they come (see
+//! `note_on`, `on_chord_window_closed`, `hand_on`); a window closes at the latest
+//! `max_chord_window_ms` after its first note.
+
+//!
+//! DIVERGENCE (APP-PLAN bug 14): `start` and `jump_to` drop the open chord window.
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -42,17 +51,65 @@ pub enum TimingRating {
 pub enum SessionEvent {
     StatusChange { status: PracticeStatus, position: usize, correct: u32, incorrect: u32 },
     TimingFeedback { rating: TimingRating, offset_ms: f64 },
+    /// A chord window was judged wrong at `position`; `pitches` are the wrong notes (not in TS,
+    /// whose UI showed only the counts).
+    WrongNotes { position: usize, pitches: Vec<i32> },
 }
 
 #[derive(Clone, Debug)]
 pub struct SessionOptions {
     pub chord_debounce_ms: f64,
+    /// The longest a chord window stays open, from its first note, however many notes follow.
+    /// Rolled chords on João's piano take up to 800 ms, so keep it well above that.
+    pub max_chord_window_ms: f64,
+    /// Notes less than this after the note that completes a position still belong to its chord
+    /// (an extra key struck with it is a wrong chord, a key bouncing is nothing); later ones are
+    /// handed on to the next position.
+    pub hand_on_gap_ms: f64,
 }
 
 impl Default for SessionOptions {
     fn default() -> Self {
-        SessionOptions { chord_debounce_ms: 100.0 }
+        SessionOptions {
+            chord_debounce_ms: 100.0,
+            max_chord_window_ms: 1500.0,
+            hand_on_gap_ms: 40.0,
+        }
     }
+}
+
+const NOTE_NAMES: [&str; 12] = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
+
+/// A pitch as the TS log writes it: `Eb4`.
+pub fn pitch_name(p: i32) -> String {
+    format!("{}{}", NOTE_NAMES[p.rem_euclid(12) as usize], p.div_euclid(12) - 1)
+}
+
+pub fn pitch_names(ps: impl IntoIterator<Item = i32>) -> String {
+    ps.into_iter().map(pitch_name).collect::<Vec<_>>().join(", ")
+}
+
+/// TS `splitByStaff`: `L:[F3, D4] R:[Eb5]`.
+fn split_by_staff(pitches: impl IntoIterator<Item = i32>, staff_map: &IndexMap<i32, usize>) -> String {
+    let (mut treble, mut bass, mut unknown) = (Vec::new(), Vec::new(), Vec::new());
+    for p in pitches {
+        match staff_map.get(&p) {
+            Some(0) => treble.push(p),
+            Some(1) => bass.push(p),
+            _ => unknown.push(p),
+        }
+    }
+    let mut parts = Vec::new();
+    if !bass.is_empty() {
+        parts.push(format!("L:[{}]", pitch_names(bass)));
+    }
+    if !treble.is_empty() {
+        parts.push(format!("R:[{}]", pitch_names(treble)));
+    }
+    if !unknown.is_empty() {
+        parts.push(format!("?:[{}]", pitch_names(unknown)));
+    }
+    parts.join(" ")
 }
 
 /// TS `enableTiming(bpm, beatsPerMeasure, toleranceMs = 200, autoAdvance = true, timingWindowMs = 100)`.
@@ -124,9 +181,21 @@ pub struct PracticeSession<S: ScoreAdapter> {
     score: S,
     clock: Rc<dyn Clock>,
     chord_debounce: Duration,
+    max_chord_window: Duration,
+    hand_on_gap: Duration,
+    /// Cursor positions where measures start, for the log.
+    measure_starts: Vec<usize>,
     debounce_timer: Option<TimerId>,
+    /// Clock time the open chord window opened, and of its last note.
+    window_opened: Timestamp,
+    last_note_arrival: Timestamp,
+    /// The event timestamps of `note_on_buffer`, while they are in step with it.
+    note_on_times: Vec<Timestamp>,
     timing: Option<Timing>,
     events: Vec<SessionEvent>,
+    log: Vec<String>,
+    /// Pitch → staff of the notes at the cursor, for the log.
+    staff_map: IndexMap<i32, usize>,
 }
 
 impl<S: ScoreAdapter> PracticeSession<S> {
@@ -149,9 +218,45 @@ impl<S: ScoreAdapter> PracticeSession<S> {
             score,
             clock,
             chord_debounce: millis(options.chord_debounce_ms),
+            max_chord_window: millis(options.max_chord_window_ms.max(options.chord_debounce_ms)),
+            hand_on_gap: millis(options.hand_on_gap_ms),
+            measure_starts: Vec::new(),
             debounce_timer: None,
+            window_opened: Timestamp::ZERO,
+            last_note_arrival: Timestamp::ZERO,
+            note_on_times: Vec::new(),
             timing: None,
             events: Vec::new(),
+            log: Vec::new(),
+            staff_map: IndexMap::new(),
+        }
+    }
+
+    /// The log lines since the last call, in the TS format without the time.
+    pub fn take_log(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.log)
+    }
+
+    /// The cursor positions where measures start (`Score::measure_starts`), so that log lines
+    /// name the measure as well as the position: `[P12 M4]`.
+    pub fn set_measure_starts(&mut self, starts: Vec<usize>) {
+        self.measure_starts = starts;
+    }
+
+    fn log(&mut self, message: impl AsRef<str>) {
+        let measure = match self.measure_starts.partition_point(|&s| s <= self.current_position) {
+            0 => String::new(),
+            m => format!(" M{m}"),
+        };
+        self.log.push(format!("[P{}{measure}] [practice] {}", self.current_position + 1, message.as_ref()));
+    }
+
+    /// Drops the open chord window, unjudged.
+    fn drop_chord_window(&mut self) {
+        self.note_on_buffer.clear();
+        self.note_on_times.clear();
+        if let Some(id) = self.debounce_timer.take() {
+            self.clock.clear_timeout(id);
         }
     }
 
@@ -194,7 +299,8 @@ impl<S: ScoreAdapter> PracticeSession<S> {
         self.green_pitches.clear();
         self.currently_held.clear();
         self.wrong_notes.clear();
-        self.note_on_buffer.clear();
+        // DIVERGENCE (bug 14): TS clears the buffer but leaves the debounce timer running.
+        self.drop_chord_window();
         self.trill_upper_to_base.clear();
         self.tolerated_pitches.clear();
         self.ornament_state = None;
@@ -202,6 +308,7 @@ impl<S: ScoreAdapter> PracticeSession<S> {
         self.score.render();
         self.score.cursor_show();
         self.score.cursor_reset();
+        self.log.push("[practice] Started".to_string());
         self.update_expected_notes();
         self.finish_if_at_end();
         self.notify_status();
@@ -229,6 +336,10 @@ impl<S: ScoreAdapter> PracticeSession<S> {
             self.score.cursor_show();
         }
 
+        // DIVERGENCE (bug 14): TS keeps the open chord window, so notes played just before the
+        // jump are judged at the new position.
+        self.drop_chord_window();
+        self.log(format!("Jumped to position {}", self.current_position + 1));
         self.matched_notes.clear();
         self.green_pitches.clear();
         self.wrong_notes.clear();
@@ -243,25 +354,32 @@ impl<S: ScoreAdapter> PracticeSession<S> {
 
     pub fn stop(&mut self) {
         self.status = PracticeStatus::Idle;
-        self.note_on_buffer.clear();
+        self.drop_chord_window();
         self.ornament_state = None;
         self.score.remove_all_wrong_note_overlays();
-        if let Some(id) = self.debounce_timer.take() {
-            self.clock.clear_timeout(id);
-        }
+        self.log.push("[practice] Stopped".to_string());
         self.notify_status();
     }
 
+    /// A note-on at `at`, the MIDI event's own time on the session clock. Velocity is not used
+    /// (João, 22-Nov-2026): any note-on with velocity > 0 is a note, as in TS.
     pub fn note_on(&mut self, pitch: i32, at: Timestamp) {
         if self.status != PracticeStatus::Waiting {
             return;
         }
 
         self.currently_held.insert(pitch);
+        let now = self.clock.now();
         if self.note_on_buffer.is_empty() {
             self.note_on_timestamp = at;
+            self.window_opened = now;
+            self.note_on_times.clear();
+        }
+        if self.note_on_times.len() == self.note_on_buffer.len() {
+            self.note_on_times.push(at);
         }
         self.note_on_buffer.push(pitch);
+        self.last_note_arrival = now;
 
         // instant green for correct notes
         if self.expected_pitches.contains(&pitch) {
@@ -275,7 +393,19 @@ impl<S: ScoreAdapter> PracticeSession<S> {
         if let Some(id) = self.debounce_timer.take() {
             self.clock.clear_timeout(id);
         }
-        self.debounce_timer = Some(self.clock.set_timeout(self.chord_debounce));
+        // DIVERGENCE (bug 11): once notes come after the ones completing this position, nothing
+        // can change its result: judge it now and hand the rest on, so a fast passage is credited
+        // as it is played.
+        if self.ornament_state.is_none()
+            && self.completing_prefix(&self.note_on_buffer, &self.note_on_times).is_some_and(|n| n < self.note_on_buffer.len())
+        {
+            self.on_chord_window_closed();
+            return;
+        }
+        // DIVERGENCE (bug 11): TS restarts the full debounce on every note, so a steady stream
+        // (a fast trill) never closes the window.
+        let cap = (self.window_opened + self.max_chord_window).saturating_duration_since(now);
+        self.debounce_timer = Some(self.clock.set_timeout(self.chord_debounce.min(cap)));
     }
 
     pub fn note_off(&mut self, pitch: i32, _at: Timestamp) {
@@ -330,6 +460,7 @@ impl<S: ScoreAdapter> PracticeSession<S> {
             self.ornament_state = None;
 
             let notes = self.score.notes_at_cursor();
+            self.staff_map = notes.iter().filter(|n| !n.is_rest).map(|n| (n.midi_pitch, n.staff_index)).collect();
             for note in &notes {
                 if note.is_rest || note.is_tied_continuation {
                     continue;
@@ -364,6 +495,11 @@ impl<S: ScoreAdapter> PracticeSession<S> {
                 for &cp in &chord_pitches {
                     self.trill_upper_to_base.insert(cp, cp);
                 }
+                self.log(format!(
+                    "Ornament sequence: [{}], isTrill={}",
+                    pitch_names(seq.sequence.iter().copied()),
+                    seq.is_trill
+                ));
                 self.ornament_state = Some(OrnamentState {
                     sequence: seq.sequence,
                     step: 0,
@@ -397,6 +533,11 @@ impl<S: ScoreAdapter> PracticeSession<S> {
                     for &p in &main_pitches {
                         self.trill_upper_to_base.insert(p, p);
                     }
+                    self.log(format!(
+                        "Grace notes: [{}] then main: [{}]",
+                        pitch_names(grace_sequence.iter().copied()),
+                        pitch_names(main_pitches.iter().copied())
+                    ));
                     self.ornament_state = Some(OrnamentState {
                         base_pitch: grace_sequence[0],
                         sequence: grace_sequence,
@@ -409,11 +550,17 @@ impl<S: ScoreAdapter> PracticeSession<S> {
                 }
             }
 
+            if !self.expected_pitches.is_empty() {
+                let expected = split_by_staff(self.expected_pitches.iter().copied(), &self.staff_map);
+                self.log(format!("Expected: {expected}"));
+            }
+
             // positions of only tied continuations or rests pass by themselves
             if self.expected_pitches.is_empty()
                 && self.status == PracticeStatus::Waiting
                 && !self.score.is_cursor_at_end()
             {
+                self.log("All notes are tied continuations/rests, auto-advancing");
                 self.score.cursor_next();
                 self.current_position += 1;
                 continue;
@@ -452,10 +599,26 @@ impl<S: ScoreAdapter> PracticeSession<S> {
         self.tolerated_pitches.extend(os.sequence[..step].iter().copied());
     }
 
+    /// How many of the window's notes belong to the current position, when the first of them
+    /// complete it: up to the completing note, and the notes less than `hand_on_gap` after it.
+    /// `None` while the position is not complete.
+    fn completing_prefix(&self, note_buffer: &[i32], times: &[Timestamp]) -> Option<usize> {
+        let mut seen = IndexSet::new();
+        let k = note_buffer.iter().enumerate().find_map(|(k, &p)| {
+            seen.insert(p);
+            (evaluate_chord_window(&seen, self.practice_state()) == EvalResult::Matched).then_some(k)
+        })?;
+        if times.len() != note_buffer.len() {
+            return Some(k + 1);
+        }
+        let until = times[k] + self.hand_on_gap;
+        Some(k + 1 + times[k + 1..].iter().take_while(|&&t| t < until).count())
+    }
+
     fn on_chord_window_closed(&mut self) {
         // ornaments need the buffer with its duplicates
-        let note_buffer = std::mem::take(&mut self.note_on_buffer);
-        let played_pitches: IndexSet<i32> = note_buffer.iter().copied().collect();
+        let mut note_buffer = std::mem::take(&mut self.note_on_buffer);
+        let mut note_times = std::mem::take(&mut self.note_on_times);
 
         if self.expected_pitches.is_empty() {
             return;
@@ -467,12 +630,35 @@ impl<S: ScoreAdapter> PracticeSession<S> {
             && os.step > 0
             && os.step < os.sequence.len()
         {
+            let played = pitch_names(note_buffer.iter().copied());
+            let (step, expecting) = (os.step, pitch_name(os.sequence[os.step]));
+            self.log(format!("Ornament window: played [{played}], step {step}, expecting {expecting}"));
             self.process_ornament_window(&note_buffer);
             return;
         }
 
+        // DIVERGENCE (bug 11): TS judges the whole window against this position, so the first
+        // note of the next position, played within the debounce, makes a wrong chord. What comes
+        // after the notes that complete this position is handed on to the next one instead,
+        // as TS already does after the last step of an ornament.
+        let mut leftovers = Vec::new();
+        let mut leftover_times = Vec::new();
+        if self.ornament_state.is_none()
+            && let Some(n) = self.completing_prefix(&note_buffer, &note_times)
+        {
+            leftovers = note_buffer.split_off(n);
+            if note_times.len() > n {
+                leftover_times = note_times.split_off(n);
+            }
+        }
+        let played_pitches: IndexSet<i32> = note_buffer.iter().copied().collect();
+
         let result = evaluate_chord_window(&played_pitches, self.practice_state());
+        let played = split_by_staff(played_pitches.iter().copied(), &self.staff_map);
+        let expected = split_by_staff(self.expected_pitches.iter().copied(), &self.staff_map);
+        self.log(format!("Played: {played} | Expected: {expected}"));
         if result == EvalResult::Ignored {
+            self.log("Only tolerated pitches, ignoring");
             return;
         }
 
@@ -493,6 +679,11 @@ impl<S: ScoreAdapter> PracticeSession<S> {
         match result {
             EvalResult::Incorrect { wrong_pitches } => {
                 self.incorrect_count += 1;
+                self.log(format!(
+                    "Incorrect (count={}), wrong: [{}]",
+                    self.incorrect_count,
+                    pitch_names(wrong_pitches.iter().copied())
+                ));
                 self.flag_wrong_notes(&wrong_pitches);
                 self.matched_notes.clear();
                 self.notify_status();
@@ -508,18 +699,62 @@ impl<S: ScoreAdapter> PracticeSession<S> {
                 Some(_) => self.on_ornament_step_matched(&note_buffer),
                 None => {
                     self.correct_count += 1;
+                    self.log(format!("All matched (count={}), advancing", self.correct_count));
                     self.score.color_all_notes_at_cursor(GREEN);
                     self.advance_cursor();
+                    self.hand_on(leftovers, leftover_times);
                 }
             },
-            EvalResult::Partial { .. } | EvalResult::Ignored => {}
+            EvalResult::Partial { matched, total } => {
+                self.log(format!("Partial ({matched}/{total}), not advancing"));
+            }
+            EvalResult::Ignored => {}
         }
 
         // windows don't accumulate: the next attempt starts afresh
         self.matched_notes.clear();
     }
 
+    /// Opens a chord window at the new position with the notes that came after the ones that
+    /// completed the last position. They count as played now: correct ones turn green at once,
+    /// and the window closes when the debounce after its last note runs out, so notes still
+    /// coming join it.
+    fn hand_on(&mut self, leftovers: Vec<i32>, times: Vec<Timestamp>) {
+        if leftovers.is_empty() || self.status != PracticeStatus::Waiting {
+            return;
+        }
+        self.note_on_times = if times.len() == leftovers.len() { times } else { Vec::new() };
+        self.note_on_buffer = leftovers;
+        if let Some(&first) = self.note_on_times.first() {
+            self.note_on_timestamp = first;
+        }
+        let now = self.clock.now();
+        self.window_opened = now;
+        for p in self.note_on_buffer.clone() {
+            if self.expected_pitches.contains(&p) {
+                self.score.color_note_by_pitch(p, GREEN);
+                self.green_pitches.insert(p);
+            } else if let Some(&base) = self.trill_upper_to_base.get(&p) {
+                self.score.color_note_by_pitch(base, GREEN);
+                self.green_pitches.insert(base);
+            }
+        }
+        self.log(format!("Handed on to this position: [{}]", pitch_names(self.note_on_buffer.clone())));
+        // notes after the ones completing this position too: nothing can change its result
+        if self.ornament_state.is_none()
+            && self
+                .completing_prefix(&self.note_on_buffer, &self.note_on_times)
+                .is_some_and(|n| n < self.note_on_buffer.len())
+        {
+            self.on_chord_window_closed();
+            return;
+        }
+        let delay = (self.last_note_arrival + self.chord_debounce).saturating_duration_since(now);
+        self.debounce_timer = Some(self.clock.set_timeout(delay));
+    }
+
     fn flag_wrong_notes(&mut self, wrong_pitches: &[i32]) {
+        self.events.push(SessionEvent::WrongNotes { position: self.current_position, pitches: wrong_pitches.to_vec() });
         for &pitch in wrong_pitches {
             self.wrong_notes.insert(pitch);
             self.score.show_wrong_note_overlay(pitch);
@@ -604,6 +839,11 @@ impl<S: ScoreAdapter> PracticeSession<S> {
         }
         if !wrong_pitches.is_empty() {
             self.incorrect_count += 1;
+            self.log(format!(
+                "Incorrect during ornament (count={}), wrong: [{}]",
+                self.incorrect_count,
+                pitch_names(wrong_pitches.iter().copied())
+            ));
             self.flag_wrong_notes(&wrong_pitches);
             self.notify_status();
         }
@@ -659,6 +899,7 @@ impl<S: ScoreAdapter> PracticeSession<S> {
             self.matched_notes.clear();
             self.expected_pitches.extend(os.chord_pitches.iter().copied());
             self.tolerated_pitches.extend(os.sequence.iter().copied());
+            self.log(format!("Grace notes complete, expecting main: [{}]", pitch_names(os.chord_pitches.clone())));
             return;
         }
 
@@ -675,10 +916,12 @@ impl<S: ScoreAdapter> PracticeSession<S> {
             }
             let len = os.sequence.len();
             self.os_mut().step = len;
+            self.log(format!("Ornament done, waiting for chord: [{}]", pitch_names(self.expected_pitches.clone())));
             return;
         }
 
         self.correct_count += 1;
+        self.log(format!("Ornament complete (count={}), advancing", self.correct_count));
 
         if os.is_trill {
             for &p in &os.sequence {

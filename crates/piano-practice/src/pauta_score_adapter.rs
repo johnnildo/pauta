@@ -1,6 +1,8 @@
 //! `ScoreAdapter` on `pauta::score::Score`, in place of `src/renderer/osmd-score-adapter.ts`
 //! (whose OSMD and SVG work `Score` does).
 
+use std::collections::BTreeSet;
+
 use pauta::score::Score;
 
 use crate::score_adapter::{Direction, NoteInfo, ScoreAdapter};
@@ -8,11 +10,25 @@ use crate::score_adapter::{Direction, NoteInfo, ScoreAdapter};
 pub struct PautaScoreAdapter {
     score: Score,
     scroll_requested: bool,
+    /// Pages whose colours or overlays changed since the last [`PautaScoreAdapter::take_dirty_pages`].
+    dirty_pages: BTreeSet<usize>,
+    /// Pages with colours, which `render` clears.
+    coloured_pages: BTreeSet<usize>,
 }
 
 impl PautaScoreAdapter {
     pub fn new(score: Score) -> PautaScoreAdapter {
-        PautaScoreAdapter { score, scroll_requested: false }
+        PautaScoreAdapter {
+            score,
+            scroll_requested: false,
+            dirty_pages: BTreeSet::new(),
+            coloured_pages: BTreeSet::new(),
+        }
+    }
+
+    /// Unwraps the score, e.g. to load another one.
+    pub fn into_score(self) -> Score {
+        self.score
     }
 
     pub fn score(&self) -> &Score {
@@ -27,6 +43,30 @@ impl PautaScoreAdapter {
     /// call; scrolling is the UI's job.
     pub fn take_scroll_request(&mut self) -> bool {
         std::mem::take(&mut self.scroll_requested)
+    }
+
+    /// The pages whose colours or overlays the practice logic changed since the last call: a
+    /// window drawing the pages draws these again.
+    pub fn take_dirty_pages(&mut self) -> BTreeSet<usize> {
+        std::mem::take(&mut self.dirty_pages)
+    }
+
+    /// Forgets the colours' pages, after something outside this adapter (a new layout) dropped
+    /// them.
+    pub fn forget_colours(&mut self) {
+        self.coloured_pages.clear();
+        self.dirty_pages.clear();
+    }
+
+    fn cursor_pages_coloured(&mut self) {
+        for b in self.score.note_boxes_at_cursor() {
+            self.dirty_pages.insert(b.page);
+            self.coloured_pages.insert(b.page);
+        }
+    }
+
+    fn overlay_page(&self, pitch: i32) -> Option<usize> {
+        self.score.wrong_note_overlays().find(|o| o.midi_pitch == pitch).map(|o| o.page)
     }
 }
 
@@ -61,21 +101,26 @@ impl ScoreAdapter for PautaScoreAdapter {
 
     fn color_all_notes_at_cursor(&mut self, color: &str) {
         self.score.color_notes_at_cursor(color);
+        self.cursor_pages_coloured();
     }
 
     fn color_note_by_pitch(&mut self, pitch: i32, color: &str) {
         self.score.color_note_by_pitch(pitch, color);
+        self.cursor_pages_coloured();
     }
 
     fn show_wrong_note_overlay(&mut self, pitch: i32) {
         self.score.show_wrong_note_overlay(pitch);
+        self.dirty_pages.extend(self.overlay_page(pitch));
     }
 
     fn remove_wrong_note_overlay(&mut self, pitch: i32) {
+        self.dirty_pages.extend(self.overlay_page(pitch));
         self.score.remove_wrong_note_overlay(pitch);
     }
 
     fn remove_all_wrong_note_overlays(&mut self) {
+        self.dirty_pages.extend(self.score.wrong_note_overlays().map(|o| o.page));
         self.score.remove_all_wrong_note_overlays();
     }
 
@@ -91,6 +136,7 @@ impl ScoreAdapter for PautaScoreAdapter {
     /// the last run; `Score` drops them without a new layout.
     fn render(&mut self) {
         self.score.clear_colors();
-        self.score.remove_all_wrong_note_overlays();
+        self.remove_all_wrong_note_overlays();
+        self.dirty_pages.append(&mut self.coloured_pages);
     }
 }
