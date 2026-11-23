@@ -1,9 +1,12 @@
-//! The Slint window: the piece library (the start screen), and the practice view with a
-//! toolbar of big touch targets, the score pages (pauta-viewer's [`PageTiles`]) with the cursor,
-//! and a status bar; wired to the [`Controller`] and the [`Library`].
+//! The Slint window: the main menu (the start screen), the piece library, the practice view
+//! (a toolbar of big touch targets, the score pages from pauta-viewer's [`PageTiles`] with the
+//! cursor, the marks and the loop band, and a status line) and the note-recognition screen;
+//! wired to the [`Controller`] and the [`Library`].
 //!
-//! Made for a portrait touchscreen on the piano (1080 x 1920) but laid out for any size: the
-//! score is laid out again for the window's width after resizing settles, as in pauta-viewer.
+//! Made for a portrait touchscreen on the piano (1080 x 1920, light theme, text at least 20 px,
+//! touch targets at least 80 px tall) but laid out for any size: the score is laid out again for
+//! the window's width after resizing settles, as in pauta-viewer. The icons are simple paths drawn
+//! for this app (no icon set, so no licence to carry).
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -13,112 +16,286 @@ use std::time::Duration;
 use pauta_viewer::pages::{PageTiles, container_width_for, scroll_target};
 use slint::{Image, Model, ModelRc, Timer, TimerMode, VecModel};
 
-use crate::controller::{Action, Controller};
+use crate::controller::{Action, Controller, LoopChoice};
 use crate::debug_log;
 use crate::library::{Imported, Library, Piece};
 use crate::midi::{MidiManager, MidiSink, MidirBackend};
 use crate::pauta_score_adapter::MarkKind;
+use crate::progress::{Progress, piece_key};
 
 slint::slint! {
     #[edition = "1.19"]
     import { ScrollView, LineEdit, ListView } from "std-widgets.slint";
 
+    export enum Screen { menu, library, practice, letters }
+
     export struct PageData { x: length, y: length, width: length, height: length }
     export struct TileData { x: length, y: length, width: length, height: length, image: image }
     export struct MarkData { x: length, y: length, width: length, height: length, color: color }
-    export struct PieceData { title: string, composer: string }
+    export struct BandData { x: length, y: length, width: length, height: length }
+    export struct PieceData { title: string, composer: string, last: string }
 
-    component BigButton inherits Rectangle {
+    global Theme {
+        out property <color> page-bg: #f4f4f5;
+        out property <color> surface: #ffffff;
+        out property <color> pressed: #f1f5f9;
+        out property <color> border: #e4e4e7;
+        out property <color> border-strong: #d4d4d8;
+        out property <color> text: #18181b;
+        out property <color> muted: #71717a;
+        out property <color> faint: #a1a1aa;
+        out property <color> accent: rgb(37, 99, 235);
+        out property <color> accent-soft: #eff6ff;
+        out property <color> accent-pressed: #dbeafe;
+        out property <color> green: #16a34a;
+        out property <color> green-pressed: #15803d;
+        out property <color> red: #dc2626;
+        out property <color> red-pressed: #b91c1c;
+        out property <length> radius: 12px;
+        out property <length> touch: 88px;
+    }
+
+    // 24 x 24 stroked paths, drawn for this app
+    global Icons {
+        out property <string> back: "M15 5 L8 12 L15 19";
+        out property <string> next: "M9 5 L16 12 L9 19";
+        out property <string> play: "M7 4 L20 12 L7 20 Z";
+        out property <string> stop: "M6 6 L18 6 L18 18 L6 18 Z";
+        out property <string> loop: "M4 12 L4 9 Q4 6 7 6 L19 6 M16 3 L19 6 L16 9 M20 12 L20 15 Q20 18 17 18 L5 18 M8 21 L5 18 L8 15";
+        out property <string> import: "M12 4 L12 15 M7 10 L12 15 L17 10 M5 20 L19 20";
+        out property <string> piece: "M9 18 L9 5 L19 3 L19 16 M9 18 Q9 21 6 21 Q3 21 3 18 Q3 15 6 15 Q9 15 9 18 M19 16 Q19 19 16 19 Q13 19 13 16 Q13 13 16 13 Q19 13 19 16";
+        out property <string> keys: "M3 4 L21 4 L21 20 L3 20 Z M9 13 L9 20 M15 13 L15 20 M7 4 L7 13 L11 13 L11 4 M13 4 L13 13 L17 13 L17 4";
+        out property <string> chord: "M15 4 L15 17 M15 17 Q15 20 12 20 Q9 20 9 17.5 Q9 15 12 15 Q15 15 15 17 M15 11 Q15 13.5 12 13.5 Q9 13.5 9 11 Q9 8.5 12 8.5 Q15 8.5 15 11";
+        out property <string> eye: "M2 12 Q12 2 22 12 Q12 22 2 12 Z M12 9 Q15 9 15 12 Q15 15 12 15 Q9 15 9 12 Q9 9 12 9";
+        out property <string> quit: "M12 3 L12 12 M7 6 Q3 9 4 14 Q6 20 12 20 Q18 20 20 14 Q21 9 17 6";
+        out property <string> trash: "M4 7 L20 7 M9 7 L9 4 L15 4 L15 7 M6 7 L7 20 L17 20 L18 7";
+        out property <string> refresh: "M20 12 Q20 20 12 20 Q4 20 4 12 Q4 4 12 4 Q16 4 19 8 M19 3 L19 8 L14 8";
+    }
+
+    component Icon inherits Path {
+        in property <color> color;
+        in property <bool> filled;
+        width: 34px;
+        height: 34px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.filled ? transparent : root.color;
+        stroke-width: 2.5px;
+        stroke-line-cap: round;
+        fill: root.filled ? root.color : transparent;
+    }
+
+    // An outlined button with an icon and a short label; `primary` is the green filled Start,
+    // `accent` the blue-tinted state of a toggle, `danger` a red filled confirm.
+    component Button inherits Rectangle {
         in property <string> text;
+        in property <string> icon;
+        in property <bool> icon-filled;
         in property <bool> enabled: true;
-        in property <bool> primary: false;
-        in property <bool> danger: false;
+        in property <bool> primary;
+        in property <bool> accent;
+        in property <bool> danger;
         callback clicked();
-        min-height: 64px;
-        min-width: 72px;
+        property <bool> filled: root.primary || root.danger;
+        property <color> fg: !root.enabled ? Theme.faint
+            : root.filled ? #ffffff
+            : root.accent ? Theme.accent
+            : Theme.text;
+        min-height: Theme.touch;
+        min-width: Theme.touch;
         horizontal-stretch: 1;
-        border-radius: 10px;
-        // disabled: flat and darker than the toolbar's raised buttons, text dimmed
-        background: !root.enabled ? #262626
-            : touch.pressed ? (root.primary ? #15803d : root.danger ? #b91c1c : #71717a)
-            : (root.primary ? #16a34a : root.danger ? #dc2626 : #52525b);
-        border-width: root.enabled ? 0px : 1px;
-        border-color: #3f3f46;
-        drop-shadow-blur: root.enabled ? 3px : 0px;
-        drop-shadow-offset-y: root.enabled ? 1px : 0px;
-        drop-shadow-color: #00000080;
+        border-radius: Theme.radius;
+        border-width: root.filled && root.enabled ? 0px : 1px;
+        border-color: root.accent ? Theme.accent : Theme.border-strong;
+        background: !root.enabled ? Theme.page-bg
+            : root.primary ? (touch.pressed ? Theme.green-pressed : Theme.green)
+            : root.danger ? (touch.pressed ? Theme.red-pressed : Theme.red)
+            : root.accent ? (touch.pressed ? Theme.accent-pressed : Theme.accent-soft)
+            : (touch.pressed ? Theme.pressed : Theme.surface);
         touch := TouchArea {
             enabled: root.enabled;
             clicked => { root.clicked(); }
         }
-        Text {
-            text: root.text;
-            color: root.enabled ? #fafafa : #71717a;
-            opacity: root.enabled ? 1.0 : 0.6;
-            font-size: 22px;
-            font-weight: 600;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-            overflow: elide;
+        HorizontalLayout {
+            alignment: center;
+            spacing: 12px;
+            padding-left: 14px;
+            padding-right: 14px;
+            if root.icon != "": VerticalLayout {
+                alignment: center;
+                Icon { commands: root.icon; color: root.fg; filled: root.icon-filled; }
+            }
+            if root.text != "": Text {
+                text: root.text;
+                color: root.fg;
+                font-size: 28px;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+            }
         }
     }
 
-    component PieceRow inherits Rectangle {
+    // A bar across the top of a screen: back on the left, a title, one action on the right.
+    component Header inherits Rectangle {
         in property <string> title;
-        in property <string> composer;
+        in property <string> back-text;
+        in property <string> action-text;
+        in property <string> action-icon;
+        callback back-clicked();
+        callback action-clicked();
+        background: Theme.surface;
+        height: Theme.touch + 24px;
+        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+        HorizontalLayout {
+            padding: 12px;
+            spacing: 16px;
+            Button {
+                text: root.back-text;
+                icon: Icons.back;
+                horizontal-stretch: 0;
+                min-width: root.back-text == "" ? Theme.touch : 180px;
+                clicked => { root.back-clicked(); }
+            }
+            Text {
+                text: root.title;
+                color: Theme.text;
+                font-size: 36px;
+                font-weight: 700;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            if root.action-text != "": Button {
+                text: root.action-text;
+                icon: root.action-icon;
+                horizontal-stretch: 0;
+                min-width: 200px;
+                clicked => { root.action-clicked(); }
+            }
+        }
+    }
+
+    component MenuCard inherits Rectangle {
+        in property <string> title;
+        in property <string> subtitle;
+        in property <string> icon;
+        in property <bool> enabled: true;
+        in property <bool> highlight;
         callback clicked();
-        callback remove-clicked();
-        border-radius: 10px;
-        background: touch.pressed ? #3f3f46 : #2d2d2d;
+        height: 184px;
+        border-radius: 16px;
+        background: touch.pressed ? Theme.pressed : Theme.surface;
+        border-width: root.highlight ? 3px : 1px;
+        border-color: root.highlight ? Theme.accent : Theme.border;
+        opacity: root.enabled ? 1.0 : 0.5;
         touch := TouchArea {
+            enabled: root.enabled;
             clicked => { root.clicked(); }
         }
         HorizontalLayout {
-            padding-left: 20px;
-            padding-right: 12px;
-            padding-top: 10px;
-            padding-bottom: 10px;
-            spacing: 12px;
+            padding: 32px;
+            spacing: 32px;
+            Rectangle {
+                width: 120px;
+                border-radius: 14px;
+                background: root.highlight ? Theme.accent-soft : Theme.page-bg;
+                Icon {
+                    commands: root.icon;
+                    color: root.highlight ? Theme.accent : Theme.muted;
+                    width: 60px;
+                    height: 60px;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 10px;
+                Text { text: root.title; color: Theme.text; font-size: 38px; font-weight: 700; overflow: elide; }
+                Text { text: root.subtitle; color: Theme.muted; font-size: 28px; overflow: elide; }
+            }
+        }
+    }
+
+    // A piece in the library: tap opens it, holding it asks to remove it.
+    component PieceRow inherits Rectangle {
+        in property <string> title;
+        in property <string> composer;
+        in property <string> last;
+        callback clicked();
+        callback held();
+        property <bool> held-fired;
+        border-radius: Theme.radius;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: touch.pressed ? Theme.pressed : Theme.surface;
+        touch := TouchArea {
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.down {
+                    root.held-fired = false;
+                }
+            }
+            clicked => {
+                if !root.held-fired {
+                    root.clicked();
+                }
+            }
+        }
+        Timer {
+            interval: 600ms;
+            running: touch.pressed && !root.held-fired;
+            triggered => {
+                root.held-fired = true;
+                root.held();
+            }
+        }
+        HorizontalLayout {
+            padding-left: 28px;
+            padding-right: 20px;
+            spacing: 16px;
             VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 1;
-                spacing: 4px;
+                spacing: 6px;
+                Text { text: root.title; color: Theme.text; font-size: 32px; font-weight: 600; overflow: elide; }
                 Text {
-                    text: root.title;
-                    color: #fafafa;
+                    text: root.composer != "" && root.last != "" ? root.composer + "  ·  " + root.last
+                        : root.composer + root.last;
+                    color: Theme.muted;
                     font-size: 26px;
-                    font-weight: 600;
-                    overflow: elide;
-                }
-                if root.composer != "": Text {
-                    text: root.composer;
-                    color: #a1a1aa;
-                    font-size: 20px;
                     overflow: elide;
                 }
             }
-            BigButton {
-                text: "Remove";
-                horizontal-stretch: 0;
-                width: 140px;
-                clicked => { root.remove-clicked(); }
+            VerticalLayout {
+                alignment: center;
+                Icon { commands: Icons.next; color: Theme.faint; }
             }
         }
+    }
+
+    component StatusText inherits Text {
+        color: Theme.muted;
+        font-size: 24px;
+        vertical-alignment: center;
+        overflow: elide;
     }
 
     export component MainWindow inherits Window {
         title: root.window-title;
-        preferred-width: 1280px;
-        preferred-height: 900px;
+        preferred-width: 1080px;
+        preferred-height: 1920px;
         min-width: 360px;
         min-height: 480px;
-        background: #1e1e1e;
+        background: Theme.page-bg;
+        no-frame: root.frameless;
         forward-focus: keys;
 
-        in property <string> window-title: "Piano Practice";
+        in property <bool> frameless;
+        in property <string> window-title: "Piano practice";
+        in-out property <Screen> screen: Screen.menu;
         in property <[PageData]> pages;
         in property <[TileData]> tiles;
         in property <[MarkData]> marks;
+        in property <[BandData]> bands;
         in property <length> content-width;
         in property <length> content-height;
         in property <bool> cursor-visible;
@@ -129,12 +306,15 @@ slint::slint! {
         in property <string> start-label: "Start";
         in property <bool> can-start;
         in property <bool> can-navigate;
+        in property <bool> loop-active;
+        in property <bool> choosing-loop;
         in property <string> midi-text;
+        in property <bool> midi-connected;
         in property <string> position-text;
         in property <string> state-text;
         in property <string> result-text;
         in property <bool> result-wrong;
-        in-out property <bool> library-visible: true;
+        in property <string> library-count;
         in property <[PieceData]> pieces;
         in property <string> library-message;
         in property <bool> library-message-wrong;
@@ -143,11 +323,22 @@ slint::slint! {
         in property <int> first-measure;
         in property <int> last-measure;
         in-out property <bool> goto-visible;
+        in property <string> letter;
+        in property <bool> letter-green;
+        in property <string> letter-progress;
+        in property <string> letter-feedback;
+        in property <bool> letter-feedback-wrong;
+        in property <string> letter-stats;
+        in property <string> letter-status;
         in-out property <length> viewport-y <=> view.content-y;
         out property <length> visible-width: view.visible-width;
         out property <length> visible-height: view.visible-height;
         out property <float> scale-factor: 1px / 1phx;
 
+        callback practice-clicked();
+        callback letters-clicked();
+        callback quit-clicked();
+        callback menu-clicked();
         callback library-clicked();
         callback import-clicked();
         callback piece-clicked(int);
@@ -155,7 +346,9 @@ slint::slint! {
         callback start-clicked();
         callback previous-measure-clicked();
         callback next-measure-clicked();
-        callback restart-clicked();
+        callback loop-clicked();
+        callback score-tapped(length, length);
+        callback letters-again-clicked();
         callback key(string, bool) -> bool;
         callback goto-accepted(string);
         callback viewport-changed();
@@ -166,33 +359,46 @@ slint::slint! {
         changed visible-width => { root.geometry-changed(); }
         changed scale-factor => { root.geometry-changed(); }
 
+        // ---------------------------------------------------------------- practice view
         VerticalLayout {
             Rectangle {
-                background: #2d2d2d;
+                background: Theme.surface;
+                Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
                 HorizontalLayout {
-                    padding: 10px;
-                    spacing: 10px;
-                    BigButton { text: "Library"; clicked => { root.library-clicked(); } }
-                    BigButton {
+                    padding: 12px;
+                    spacing: 12px;
+                    Button {
+                        icon: Icons.back;
+                        horizontal-stretch: 0;
+                        clicked => { root.library-clicked(); }
+                    }
+                    Button {
                         text: root.start-label;
-                        primary: true;
+                        icon: root.start-label == "Stop" ? Icons.stop : Icons.play;
+                        icon-filled: true;
+                        primary: root.start-label != "Stop";
                         enabled: root.can-start;
+                        horizontal-stretch: 1.4;
                         clicked => { root.start-clicked(); }
                     }
-                    BigButton {
-                        text: "◀ Measure";
+                    Button {
+                        text: "Bar";
+                        icon: Icons.back;
                         enabled: root.can-navigate;
                         clicked => { root.previous-measure-clicked(); }
                     }
-                    BigButton {
-                        text: "Measure ▶";
+                    Button {
+                        text: "Bar";
+                        icon: Icons.next;
                         enabled: root.can-navigate;
                         clicked => { root.next-measure-clicked(); }
                     }
-                    BigButton {
-                        text: "Restart";
-                        enabled: root.can-start;
-                        clicked => { root.restart-clicked(); }
+                    Button {
+                        text: "Loop";
+                        icon: Icons.loop;
+                        accent: root.loop-active;
+                        enabled: root.can-navigate;
+                        clicked => { root.loop-clicked(); }
                     }
                 }
             }
@@ -201,7 +407,7 @@ slint::slint! {
                     return root.key(event.text, event.modifiers.control) ? EventResult.accept : EventResult.reject;
                 }
                 Rectangle {
-                    background: #d4d4d8;
+                    background: Theme.page-bg;
                     view := ScrollView {
                         property <length> left: max(0px, (self.visible-width - root.content-width) / 2);
                         content-width: max(root.content-width, self.visible-width);
@@ -214,8 +420,8 @@ slint::slint! {
                             width: page.width;
                             height: page.height;
                             background: white;
-                            drop-shadow-blur: 4px;
-                            drop-shadow-color: #00000040;
+                            border-width: 1px;
+                            border-color: Theme.border;
                         }
                         for tile in root.tiles: Image {
                             x: view.left + tile.x;
@@ -224,6 +430,15 @@ slint::slint! {
                             height: tile.height;
                             source: tile.image;
                             image-fit: fill;
+                        }
+                        // the looped bars: a light accent band (the tiles are opaque, so it lies over them)
+                        for band in root.bands: Rectangle {
+                            x: view.left + band.x;
+                            y: band.y;
+                            width: band.width;
+                            height: band.height;
+                            border-radius: 8px;
+                            background: rgba(37, 99, 235, 0.11);
                         }
                         // green heads and wrong-note ellipses, drawn over the page images
                         for mark in root.marks: Rectangle {
@@ -242,54 +457,53 @@ slint::slint! {
                             // OSMD's default cursor colour, #33e02f at half opacity
                             background: #33e02f80;
                         }
+                        // choosing a loop: a tap picks a bar (otherwise touch scrolls)
+                        if root.choosing-loop: TouchArea {
+                            x: 0px;
+                            y: 0px;
+                            width: view.content-width;
+                            height: max(root.content-height, view.visible-height);
+                            clicked => { root.score-tapped(self.mouse-x - view.left, self.mouse-y); }
+                        }
                     }
                 }
             }
             Rectangle {
-                background: #2d2d2d;
-                height: 48px;
-                HorizontalLayout {
-                    padding-left: 14px;
-                    padding-right: 14px;
-                    spacing: 24px;
-                    Text {
-                        text: root.midi-text;
-                        color: #a1a1aa;
-                        font-size: 18px;
-                        vertical-alignment: center;
-                        overflow: elide;
-                        horizontal-stretch: 1;
+                background: Theme.surface;
+                Rectangle { height: 1px; y: 0px; background: Theme.border; }
+                VerticalLayout {
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 4px;
+                    HorizontalLayout {
+                        spacing: 20px;
+                        StatusText {
+                            text: root.state-text;
+                            color: root.loop-active ? Theme.accent : Theme.text;
+                            font-weight: root.loop-active ? 600 : 400;
+                            horizontal-stretch: 2;
+                        }
+                        StatusText {
+                            text: root.result-text;
+                            color: root.result-wrong ? Theme.red : Theme.green;
+                            font-weight: 600;
+                            horizontal-alignment: right;
+                            horizontal-stretch: 1;
+                        }
                     }
-                    Text {
-                        text: root.position-text;
-                        color: #e4e4e7;
-                        font-size: 18px;
-                        vertical-alignment: center;
-                    }
-                    Text {
-                        text: root.state-text;
-                        color: #e4e4e7;
-                        font-size: 18px;
-                        vertical-alignment: center;
-                        overflow: elide;
-                        horizontal-stretch: 2;
-                    }
-                    Text {
-                        text: root.result-text;
-                        color: root.result-wrong ? #f87171 : #4ade80;
-                        font-size: 18px;
-                        font-weight: 600;
-                        vertical-alignment: center;
-                        horizontal-alignment: right;
-                        overflow: elide;
-                        horizontal-stretch: 1;
+                    HorizontalLayout {
+                        spacing: 20px;
+                        StatusText { text: root.position-text; horizontal-stretch: 1; }
+                        StatusText { text: root.midi-text; horizontal-alignment: right; horizontal-stretch: 1; }
                     }
                 }
             }
         }
 
         if root.goto-visible: Rectangle {
-            background: #00000099;
+            background: #00000066;
             TouchArea {
                 clicked => {
                     root.goto-visible = false;
@@ -297,10 +511,10 @@ slint::slint! {
                 }
             }
             Rectangle {
-                width: min(420px, parent.width - 32px);
-                height: 160px;
-                border-radius: 10px;
-                background: #2d2d2d;
+                width: min(520px, parent.width - 32px);
+                height: 200px;
+                border-radius: Theme.radius;
+                background: Theme.surface;
                 FocusScope {
                     key-pressed(event) => {
                         if event.text == Key.Escape {
@@ -311,15 +525,15 @@ slint::slint! {
                         return reject;
                     }
                     VerticalLayout {
-                        padding: 20px;
-                        spacing: 14px;
+                        padding: 24px;
+                        spacing: 16px;
                         Text {
-                            text: "Go to measure (" + root.first-measure + "–" + root.last-measure + ")";
-                            color: #e4e4e7;
-                            font-size: 20px;
+                            text: "Go to bar (" + root.first-measure + "–" + root.last-measure + ")";
+                            color: Theme.text;
+                            font-size: 26px;
                         }
                         input := LineEdit {
-                            font-size: 22px;
+                            font-size: 28px;
                             input-type: number;
                             accepted(text) => {
                                 root.goto-visible = false;
@@ -333,55 +547,45 @@ slint::slint! {
             }
         }
 
-        if root.library-visible: Rectangle {
-            background: #1e1e1e;
+        // ---------------------------------------------------------------- library
+        if root.screen == Screen.library: Rectangle {
+            background: Theme.page-bg;
             // the practice view underneath gets no taps
             TouchArea {}
             VerticalLayout {
-                Rectangle {
-                    background: #2d2d2d;
-                    HorizontalLayout {
-                        padding: 10px;
-                        spacing: 10px;
-                        Text {
-                            text: "Library";
-                            color: #fafafa;
-                            font-size: 30px;
-                            font-weight: 700;
-                            vertical-alignment: center;
-                            horizontal-stretch: 1;
-                        }
-                        BigButton {
-                            text: "Import";
-                            primary: true;
-                            horizontal-stretch: 0;
-                            width: 200px;
-                            clicked => { root.import-clicked(); }
-                        }
-                    }
+                Header {
+                    title: "Library";
+                    back-text: "Menu";
+                    action-text: "Import";
+                    action-icon: Icons.import;
+                    back-clicked => { root.menu-clicked(); }
+                    action-clicked => { root.import-clicked(); }
                 }
                 Rectangle {
                     vertical-stretch: 1;
                     if root.pieces.length == 0: Text {
+                        x: 40px;
+                        width: parent.width - 80px;
                         text: "No pieces yet. Tap Import to add MusicXML files.";
-                        color: #a1a1aa;
-                        font-size: 22px;
+                        color: Theme.muted;
+                        font-size: 28px;
                         horizontal-alignment: center;
                         vertical-alignment: center;
                         wrap: word-wrap;
                     }
                     ListView {
                         for piece[i] in root.pieces: Rectangle {
-                            height: 108px;
+                            height: 140px;
                             PieceRow {
-                                x: 12px;
-                                y: 6px;
-                                width: parent.width - 24px;
-                                height: parent.height - 12px;
+                                x: 20px;
+                                y: 16px;
+                                width: parent.width - 40px;
+                                height: 124px;
                                 title: piece.title;
                                 composer: piece.composer;
+                                last: piece.last;
                                 clicked => { root.piece-clicked(i); }
-                                remove-clicked => {
+                                held => {
                                     root.remove-index = i;
                                     root.confirm-visible = true;
                                 }
@@ -390,50 +594,50 @@ slint::slint! {
                     }
                 }
                 Rectangle {
-                    background: #2d2d2d;
-                    height: 48px;
-                    Text {
-                        x: 14px;
-                        width: parent.width - 28px;
-                        text: root.library-message;
-                        color: root.library-message-wrong ? #f87171 : #a1a1aa;
-                        font-size: 18px;
-                        vertical-alignment: center;
-                        overflow: elide;
+                    background: Theme.surface;
+                    height: 72px;
+                    Rectangle { height: 1px; y: 0px; background: Theme.border; }
+                    StatusText {
+                        x: 20px;
+                        width: parent.width - 40px;
+                        text: root.library-message != "" ? root.library-message : "Hold a piece to remove it";
+                        color: root.library-message-wrong ? Theme.red : Theme.muted;
                     }
                 }
             }
         }
 
-        if root.library-visible && root.confirm-visible: Rectangle {
-            background: #00000099;
+        if root.screen == Screen.library && root.confirm-visible: Rectangle {
+            background: #00000066;
             TouchArea {
                 clicked => { root.confirm-visible = false; }
             }
             Rectangle {
-                width: min(600px, parent.width - 32px);
-                height: 240px;
-                border-radius: 12px;
-                background: #2d2d2d;
+                width: min(760px, parent.width - 48px);
+                height: 320px;
+                border-radius: 16px;
+                background: Theme.surface;
                 TouchArea {}
                 VerticalLayout {
-                    padding: 24px;
-                    spacing: 20px;
+                    padding: 36px;
+                    spacing: 28px;
                     Text {
                         text: "Remove “" + root.pieces[root.remove-index].title + "” from the library?";
-                        color: #fafafa;
-                        font-size: 24px;
+                        color: Theme.text;
+                        font-size: 32px;
+                        font-weight: 600;
                         wrap: word-wrap;
                         vertical-stretch: 1;
                     }
                     HorizontalLayout {
-                        spacing: 16px;
-                        BigButton {
+                        spacing: 20px;
+                        Button {
                             text: "Cancel";
                             clicked => { root.confirm-visible = false; }
                         }
-                        BigButton {
+                        Button {
                             text: "Remove";
+                            icon: Icons.trash;
                             danger: true;
                             clicked => {
                                 root.confirm-visible = false;
@@ -444,11 +648,161 @@ slint::slint! {
                 }
             }
         }
+
+        // ---------------------------------------------------------------- note recognition
+        if root.screen == Screen.letters: Rectangle {
+            background: Theme.page-bg;
+            TouchArea {}
+            VerticalLayout {
+                Header {
+                    title: "Note recognition";
+                    back-text: "Menu";
+                    back-clicked => { root.menu-clicked(); }
+                }
+                VerticalLayout {
+                    vertical-stretch: 1;
+                    padding: 40px;
+                    spacing: 24px;
+                    alignment: center;
+                    Text {
+                        text: "Play this note on the piano";
+                        color: Theme.muted;
+                        font-size: 30px;
+                        horizontal-alignment: center;
+                    }
+                    Rectangle {
+                        height: 600px;
+                        border-radius: 24px;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        background: Theme.surface;
+                        Text {
+                            text: root.letter;
+                            color: root.letter-green ? Theme.green : Theme.text;
+                            font-size: 400px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Text {
+                        text: root.letter-progress;
+                        color: Theme.text;
+                        font-size: 36px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: root.letter-feedback;
+                        color: root.letter-feedback-wrong ? Theme.red : Theme.green;
+                        font-size: 40px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        min-height: 56px;
+                    }
+                    Text {
+                        text: root.letter-stats;
+                        color: Theme.muted;
+                        font-size: 28px;
+                        horizontal-alignment: center;
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        Button {
+                            text: "New round";
+                            icon: Icons.refresh;
+                            horizontal-stretch: 0;
+                            min-width: 360px;
+                            clicked => { root.letters-again-clicked(); }
+                        }
+                    }
+                }
+                Rectangle {
+                    background: Theme.surface;
+                    height: 72px;
+                    Rectangle { height: 1px; y: 0px; background: Theme.border; }
+                    HorizontalLayout {
+                        padding-left: 20px;
+                        padding-right: 20px;
+                        StatusText { text: root.letter-status; horizontal-stretch: 1; }
+                        StatusText { text: root.midi-text; horizontal-alignment: right; horizontal-stretch: 1; }
+                    }
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------- main menu
+        if root.screen == Screen.menu: Rectangle {
+            background: Theme.page-bg;
+            TouchArea {}
+            VerticalLayout {
+                padding: 48px;
+                padding-top: 96px;
+                spacing: 28px;
+                VerticalLayout {
+                    spacing: 12px;
+                    padding-bottom: 36px;
+                    Text { text: "Piano practice"; color: Theme.text; font-size: 64px; font-weight: 700; }
+                    HorizontalLayout {
+                        spacing: 14px;
+                        alignment: start;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 16px;
+                                height: 16px;
+                                border-radius: 8px;
+                                background: root.midi-connected ? Theme.green : Theme.faint;
+                            }
+                        }
+                        Text { text: root.midi-text; color: Theme.muted; font-size: 28px; }
+                    }
+                }
+                MenuCard {
+                    title: "Practice a piece";
+                    subtitle: root.library-count;
+                    icon: Icons.piece;
+                    highlight: true;
+                    clicked => { root.practice-clicked(); }
+                }
+                MenuCard {
+                    title: "Note recognition";
+                    subtitle: "Name the note";
+                    icon: Icons.keys;
+                    clicked => { root.letters-clicked(); }
+                }
+                MenuCard {
+                    title: "Chord training";
+                    subtitle: "Coming soon";
+                    icon: Icons.chord;
+                    enabled: false;
+                }
+                MenuCard {
+                    title: "Sight-reading";
+                    subtitle: "Coming soon";
+                    icon: Icons.eye;
+                    enabled: false;
+                }
+                Rectangle { vertical-stretch: 1; }
+                HorizontalLayout {
+                    alignment: center;
+                    Button {
+                        text: "Quit";
+                        icon: Icons.quit;
+                        horizontal-stretch: 0;
+                        min-width: 300px;
+                        clicked => { root.quit-clicked(); }
+                    }
+                }
+            }
+        }
     }
 }
 
 const RESIZE_DEBOUNCE: Duration = Duration::from_millis(250);
 const MIDI_POLL: Duration = Duration::from_secs(1);
+/// Space around the looped bars' staves in the band, page px.
+const BAND_MARGIN: f64 = 14.0;
 
 /// The window, the controller behind it, and the page images.
 pub struct App {
@@ -459,9 +813,13 @@ pub struct App {
     page_model: Rc<VecModel<PageData>>,
     tile_model: Rc<VecModel<TileData>>,
     mark_model: Rc<VecModel<MarkData>>,
+    band_model: Rc<VecModel<BandData>>,
     library: Library,
+    progress: RefCell<Progress>,
     pieces: RefCell<Vec<Piece>>,
     piece_model: Rc<VecModel<PieceData>>,
+    /// The progress key of the piece open from the library (none for a file opened directly).
+    open_key: RefCell<Option<String>>,
     sink: MidiSink,
     midi: RefCell<Option<MidiManager<MidirBackend>>>,
     resize: Timer,
@@ -481,8 +839,9 @@ pub fn current() -> Option<Rc<App>> {
 impl App {
     /// `sink` is where MIDI messages arrive; whoever pushes into it must get [`App::pump`] called
     /// on the UI thread (the real app posts it with `slint::invoke_from_event_loop`). The window
-    /// starts on the library.
+    /// starts on the main menu.
     pub fn new(ui: MainWindow, controller: Controller, sink: MidiSink, library: Library) -> Rc<App> {
+        let progress = Progress::load(library.progress_file());
         let app = Rc::new_cyclic(|me| App {
             me: me.clone(),
             ui,
@@ -491,9 +850,12 @@ impl App {
             page_model: Rc::new(VecModel::default()),
             tile_model: Rc::new(VecModel::default()),
             mark_model: Rc::new(VecModel::default()),
+            band_model: Rc::new(VecModel::default()),
             library,
+            progress: RefCell::new(progress),
             pieces: RefCell::new(Vec::new()),
             piece_model: Rc::new(VecModel::default()),
+            open_key: RefCell::new(None),
             sink,
             midi: RefCell::new(None),
             resize: Timer::default(),
@@ -504,22 +866,29 @@ impl App {
         app.ui.set_pages(ModelRc::from(app.page_model.clone()));
         app.ui.set_tiles(ModelRc::from(app.tile_model.clone()));
         app.ui.set_marks(ModelRc::from(app.mark_model.clone()));
+        app.ui.set_bands(ModelRc::from(app.band_model.clone()));
         app.ui.set_pieces(ModelRc::from(app.piece_model.clone()));
-        app.ui.set_midi_text("MIDI: off".into());
+        app.ui.set_midi_text("No MIDI device".into());
 
         let w = app.me.clone();
         app.ui.on_key(move |text: slint::SharedString, ctrl: bool| w.upgrade().is_some_and(|app| app.key(&text, ctrl)));
-        let w = app.me.clone();
-        app.ui.on_library_clicked(move || {
-            if let Some(app) = w.upgrade() {
-                app.show_library();
+        let on = |f: fn(&App)| {
+            let w = app.me.clone();
+            move || {
+                if let Some(app) = w.upgrade() {
+                    f(&app);
+                }
             }
-        });
-        let w = app.me.clone();
-        app.ui.on_import_clicked(move || {
-            if let Some(app) = w.upgrade() {
-                app.import_dialog();
-            }
+        };
+        app.ui.on_practice_clicked(on(App::show_library));
+        app.ui.on_library_clicked(on(App::show_library));
+        app.ui.on_menu_clicked(on(App::show_menu));
+        app.ui.on_letters_clicked(on(App::show_letters));
+        app.ui.on_letters_again_clicked(on(App::show_letters));
+        app.ui.on_import_clicked(on(App::import_dialog));
+        app.ui.on_quit_clicked(|| {
+            debug_log::line("[app] Quit");
+            let _ = slint::quit_event_loop();
         });
         let w = app.me.clone();
         app.ui.on_piece_clicked(move |i| {
@@ -544,7 +913,13 @@ impl App {
         app.ui.on_start_clicked(wire(Action::StartStop));
         app.ui.on_previous_measure_clicked(wire(Action::PreviousMeasure));
         app.ui.on_next_measure_clicked(wire(Action::NextMeasure));
-        app.ui.on_restart_clicked(wire(Action::Restart));
+        app.ui.on_loop_clicked(wire(Action::Loop));
+        let w = app.me.clone();
+        app.ui.on_score_tapped(move |x, y| {
+            if let Some(app) = w.upgrade() {
+                app.tap_score(x as f64, y as f64);
+            }
+        });
         let w = app.me.clone();
         app.ui.on_goto_accepted(move |text| {
             if let Some(app) = w.upgrade()
@@ -590,10 +965,25 @@ impl App {
             debug_log::line(&line);
         }
         self.ui.set_midi_text(m.status().into());
+        self.ui.set_midi_connected(m.connected().is_some());
     }
 
     pub fn sink(&self) -> &MidiSink {
         &self.sink
+    }
+
+    pub fn screen(&self) -> Screen {
+        self.ui.get_screen()
+    }
+
+    fn set_screen(&self, screen: Screen) {
+        if screen != Screen::Letters {
+            self.controller.borrow_mut().stop_letters();
+        }
+        self.ui.set_goto_visible(false);
+        self.ui.set_confirm_visible(false);
+        self.ui.set_screen(screen);
+        self.sync();
     }
 
     /// Opens a score laid out for the window's width, in the practice view.
@@ -608,9 +998,10 @@ impl App {
                 self.ui.set_last_measure(l.last_measure() as i32);
                 *self.pages.borrow_mut() = Some(PageTiles::new(l.score(), self.ui.get_scale_factor() as f64));
                 drop(c);
-                self.ui.set_library_visible(false);
+                *self.open_key.borrow_mut() = if self.library.contains(path) { piece_key(path) } else { None };
                 self.ui.set_viewport_y(0.0);
                 self.sync_layout();
+                self.set_screen(Screen::Practice);
                 self.ui.invoke_refocus();
             }
             Err(e) => self.library_message(&format!("Could not open it: {e}"), true),
@@ -619,10 +1010,14 @@ impl App {
         loaded.is_ok()
     }
 
-    // ------------------------------------------------------------------ library
+    // ------------------------------------------------------------------ menu and library
 
     pub fn library(&self) -> &Library {
         &self.library
+    }
+
+    pub fn progress(&self) -> Progress {
+        self.progress.borrow().clone()
     }
 
     /// The pieces listed, as the window shows them.
@@ -633,12 +1028,20 @@ impl App {
     /// Reads the library folder again.
     pub fn refresh_library(&self) {
         let pieces = self.library.pieces();
+        let progress = self.progress.borrow();
         self.piece_model.set_vec(
             pieces
                 .iter()
-                .map(|p| PieceData { title: p.title.as_str().into(), composer: p.composer.as_str().into() })
+                .map(|p| {
+                    let last = piece_key(&p.path)
+                        .and_then(|k| progress.last_bar(&k))
+                        .map(|bar| format!("last: bar {bar}"))
+                        .unwrap_or_default();
+                    PieceData { title: p.title.as_str().into(), composer: p.composer.as_str().into(), last: last.into() }
+                })
                 .collect::<Vec<_>>(),
         );
+        self.ui.set_library_count(format!("{} in your library", pieces.len()).into());
         *self.pieces.borrow_mut() = pieces;
     }
 
@@ -647,20 +1050,40 @@ impl App {
         self.ui.set_library_message_wrong(wrong);
     }
 
-    /// Back to the library, practice stopped.
-    pub fn show_library(&self) {
+    /// The main menu; practice stopped, note recognition left.
+    pub fn show_menu(&self) {
         self.controller.borrow_mut().stop();
-        self.ui.set_goto_visible(false);
         self.refresh_library();
-        self.library_message("", false);
-        self.ui.set_library_visible(true);
-        self.sync();
+        self.set_screen(Screen::Menu);
     }
 
+    /// The library, practice stopped.
+    pub fn show_library(&self) {
+        self.controller.borrow_mut().stop();
+        self.refresh_library();
+        self.library_message("", false);
+        self.set_screen(Screen::Library);
+    }
+
+    /// The note-recognition screen with a new round.
+    pub fn show_letters(&self) {
+        self.controller.borrow_mut().start_letters(None);
+        self.set_screen(Screen::Letters);
+    }
+
+    /// Opens a piece of the library at the last bar reached in it.
     pub fn open_piece(&self, index: usize) {
         let Some(piece) = self.pieces.borrow().get(index).cloned() else { return };
         debug_log::line(&format!("[app] Opening {} ({})", piece.title, piece.path.display()));
-        self.open(&piece.path);
+        // read before opening, which records the first bar until the jump below
+        let last = piece_key(&piece.path).and_then(|k| self.progress.borrow().last_bar(&k));
+        if !self.open(&piece.path) {
+            return;
+        }
+        if let Some(bar) = last {
+            debug_log::line(&format!("[app] Back at bar {bar}"));
+            self.action(Action::GoToMeasure(bar));
+        }
     }
 
     pub fn remove_piece(&self, index: usize) {
@@ -740,15 +1163,33 @@ impl App {
         self.refresh_library();
     }
 
+    // ------------------------------------------------------------------ practice
+
     pub fn action(&self, action: Action) {
         self.controller.borrow_mut().action(action);
         self.sync();
     }
 
+    /// A tap on the score at (`x`, `y`) in the document (the pages' coordinates): picks a bar
+    /// while a loop is being chosen.
+    pub fn tap_score(&self, x: f64, y: f64) {
+        let bar = {
+            let c = self.controller.borrow();
+            let pages = self.pages.borrow();
+            let (Some(l), Some(p)) = (c.loaded.as_ref(), pages.as_ref()) else { return };
+            let rects = p.page_rects(l.score());
+            let Some((page, r)) = rects.iter().enumerate().find(|(_, r)| y >= r.y && y < r.y + r.height) else { return };
+            l.bar_at(page, x - r.x, y - r.y)
+        };
+        if let Some(bar) = bar {
+            self.action(Action::TapBar(bar));
+        }
+    }
+
     /// Keys as in the TS app: j/k one position, J/K one measure, Ctrl+G go to (a measure here,
-    /// a position in TS), plus Space start/stop. False when not bound or on the library.
+    /// a position in TS), plus Space start/stop. False when not bound or not practising.
     pub fn key(&self, text: &str, ctrl: bool) -> bool {
-        if self.ui.get_library_visible() {
+        if self.screen() != Screen::Practice {
             return false;
         }
         let action = match (text, ctrl) {
@@ -794,7 +1235,7 @@ impl App {
     }
 
     /// Brings the window up to date with the controller: marks, cursor, scroll, tiles, texts,
-    /// and the clock timer.
+    /// note recognition, the last bar reached, and the clock timer.
     pub fn sync(&self) {
         self.sync_counted();
     }
@@ -809,9 +1250,16 @@ impl App {
         if changes.marks || changes.scroll {
             self.sync_marks();
         }
+        self.sync_bands();
         let tiles = self.refresh_tiles();
-        let v = self.controller.borrow().view();
-        let title = if self.ui.get_library_visible() { "Library — Piano Practice".to_string() } else { v.title };
+        let c = self.controller.borrow();
+        let v = c.view();
+        let title = match self.screen() {
+            Screen::Menu => "Piano practice".to_string(),
+            Screen::Library => "Library — Piano practice".to_string(),
+            Screen::Letters => "Note recognition — Piano practice".to_string(),
+            Screen::Practice => v.title,
+        };
         self.ui.set_window_title(title.into());
         self.ui.set_start_label(v.start_label.into());
         self.ui.set_can_start(v.can_start);
@@ -820,6 +1268,26 @@ impl App {
         self.ui.set_state_text(v.state.into());
         self.ui.set_result_text(v.result.into());
         self.ui.set_result_wrong(v.result_is_wrong);
+        self.ui.set_loop_active(v.loop_active);
+        let choosing = c.loaded.as_ref().is_some_and(|l| l.loop_choice.is_some());
+        self.ui.set_choosing_loop(choosing);
+        if let Some(letters) = &c.letters {
+            let v = &letters.view;
+            self.ui.set_letter(v.letter.as_str().into());
+            self.ui.set_letter_green(v.letter_green);
+            self.ui.set_letter_progress(v.progress.as_str().into());
+            self.ui.set_letter_feedback(v.feedback.as_str().into());
+            self.ui.set_letter_feedback_wrong(v.feedback_wrong);
+            self.ui.set_letter_stats(v.stats.as_str().into());
+            self.ui.set_letter_status(v.status.as_str().into());
+        }
+        let bar = c.current_bar();
+        drop(c);
+        if let (Some(key), Some(bar)) = (self.open_key.borrow().as_deref(), bar)
+            && let Err(e) = self.progress.borrow_mut().set_last_bar(key, bar)
+        {
+            debug_log::line(&format!("[app] Error: could not keep the last bar: {e}"));
+        }
         self.schedule_clock();
         (changes.marks, tiles)
     }
@@ -865,6 +1333,56 @@ impl App {
         }
     }
 
+    /// The band behind the looped bars, one rectangle per bar.
+    fn sync_bands(&self) {
+        let bands: Vec<BandData> = {
+            let c = self.controller.borrow();
+            let pages = self.pages.borrow();
+            match (c.loaded.as_ref(), pages.as_ref()) {
+                (Some(l), Some(p)) if l.loop_bars.is_some() => l
+                    .loop_boxes()
+                    .into_iter()
+                    .filter_map(|(page, r)| {
+                        let r = pauta::score::Rect { y: r.y - BAND_MARGIN, height: r.height + 2.0 * BAND_MARGIN, ..r };
+                        let r = p.document_rect(page, r)?;
+                        Some(BandData { x: r.x as f32, y: r.y as f32, width: r.width as f32, height: r.height as f32 })
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            }
+        };
+        let same = self.band_model.row_count() == bands.len()
+            && bands.iter().enumerate().all(|(i, b)| self.band_model.row_data(i).as_ref() == Some(b));
+        if !same {
+            self.band_model.set_vec(bands);
+        }
+    }
+
+    /// Every bar's box in the document (the pages' coordinates), by its index in
+    /// `Loaded::measure_starts`.
+    pub fn bar_rects(&self) -> Vec<(usize, BandData)> {
+        let c = self.controller.borrow();
+        let pages = self.pages.borrow();
+        let (Some(l), Some(p)) = (c.loaded.as_ref(), pages.as_ref()) else { return Vec::new() };
+        l.bar_boxes()
+            .into_iter()
+            .filter_map(|(bar, page, r)| {
+                let r = p.document_rect(page, r)?;
+                Some((bar, BandData { x: r.x as f32, y: r.y as f32, width: r.width as f32, height: r.height as f32 }))
+            })
+            .collect()
+    }
+
+    /// The bands shown, for tests.
+    pub fn bands(&self) -> Vec<BandData> {
+        self.band_model.iter().collect()
+    }
+
+    /// Which bar is being asked for while a loop is chosen.
+    pub fn loop_choice(&self) -> Option<LoopChoice> {
+        self.controller.borrow().loaded.as_ref().and_then(|l| l.loop_choice)
+    }
+
     fn schedule_clock(&self) {
         let Some(due) = self.controller.borrow().next_timer_in() else {
             self.clock_timer.stop();
@@ -898,6 +1416,7 @@ impl App {
         self.tile_model.set_vec((0..p.tiles().len()).map(|i| tile_data(p, i)).collect::<Vec<_>>());
         drop((c, pages));
         self.sync_marks();
+        self.sync_bands();
     }
 
     fn cursor_rect(&self) -> Option<pauta::score::Rect> {
