@@ -14,6 +14,7 @@ use crate::letter_practice::{LetterEvent, LetterPractice};
 use crate::midi::MidiMessage;
 use crate::midi_input::{NoteEvent, note_event};
 use crate::pauta_score_adapter::{Mark, PautaScoreAdapter, measure_indices, measure_numbers};
+use crate::run::{RunClock, RunOutcome, RunTracker};
 use crate::practice_session::{LoopRange, PracticeSession, PracticeStatus, SessionEvent, SessionOptions, pitch_name};
 use crate::score_adapter::{GREEN, ScoreAdapter};
 
@@ -272,6 +273,7 @@ pub struct Controller {
     result: String,
     result_is_wrong: bool,
     last_correct: u32,
+    run: RunTracker,
 }
 
 impl Controller {
@@ -285,6 +287,7 @@ impl Controller {
             result: String::new(),
             result_is_wrong: false,
             last_correct: 0,
+            run: RunTracker::default(),
         }
     }
 
@@ -333,6 +336,7 @@ impl Controller {
                     old.session.stop();
                 }
                 self.loaded = Some(loaded);
+                self.run = RunTracker::default();
                 self.message = "Score loaded. Press Start to practice.".to_string();
                 self.result.clear();
                 self.last_correct = 0;
@@ -400,10 +404,14 @@ impl Controller {
                     Some(LoopChoice::Last(first)) => {
                         l.loop_choice = None;
                         l.set_loop(first, bar);
+                        self.run.spoil();
                     }
                     None => {
                         if let Some(&to) = l.measure_starts.get(bar) {
                             debug_log::line(&format!("[app] Tapped bar {}: to position {}", l.measure_numbers[bar], to + 1));
+                            if to > l.session.current_position {
+                                self.run.spoil();
+                            }
                             l.session.jump_to(to);
                         }
                     }
@@ -424,11 +432,13 @@ impl Controller {
             Action::StartStop if waiting => {
                 debug_log::line("[app] Stop");
                 s.stop();
+                self.run.stop(self.clock.now());
                 None
             }
             Action::StartStop => {
                 debug_log::line(&format!("[app] Start at position {}", position + 1));
                 s.start_at_cursor();
+                self.run.begin(s.current_position == 0 && s.loop_range().is_none());
                 self.result.clear();
                 self.last_correct = 0;
                 None
@@ -436,6 +446,7 @@ impl Controller {
             Action::Restart => {
                 debug_log::line("[app] Restart");
                 s.start();
+                self.run.begin(s.loop_range().is_none());
                 self.result.clear();
                 self.last_correct = 0;
                 None
@@ -450,6 +461,9 @@ impl Controller {
         };
         if let Some(to) = target {
             debug_log::line(&format!("[app] {action:?}: to position {}", to + 1));
+            if to > position {
+                self.run.spoil();
+            }
             s.jump_to(to);
         }
         self.collect();
@@ -474,9 +488,15 @@ impl Controller {
         }
         let Some(l) = &mut self.loaded else { return };
         match event {
-            NoteEvent::On { at, .. } => l.session.note_on(pitch, at),
+            NoteEvent::On { at, .. } => {
+                if l.session.status == PracticeStatus::Waiting {
+                    self.run.note(at);
+                }
+                l.session.note_on(pitch, at);
+            }
             NoteEvent::Off { at, .. } => l.session.note_off(pitch, at),
         }
+        self.track_play();
         self.collect();
     }
 
@@ -487,7 +507,28 @@ impl Controller {
         self.clock.fire_due(|id| {
             session.on_timer(id);
         });
+        self.track_play();
         self.collect();
+    }
+
+    /// How far playing (not jumping) has got, for the run.
+    fn track_play(&mut self) {
+        let Some(l) = &self.loaded else { return };
+        if l.session.status == PracticeStatus::Idle || l.measure_starts.is_empty() {
+            return;
+        }
+        let percent = l.measure_index_of(l.session.current_position) * 100 / l.measure_starts.len();
+        self.run.reached(percent as u32);
+    }
+
+    /// The practice timer: none before a run's first note.
+    pub fn run_clock(&self) -> Option<RunClock> {
+        self.run.clock(self.clock.now())
+    }
+
+    /// Full runs and the furthest point played, since the last call.
+    pub fn take_run_outcomes(&mut self) -> Vec<RunOutcome> {
+        self.run.take_outcomes()
     }
 
     /// When the next clock timer is due, from now.
@@ -516,6 +557,7 @@ impl Controller {
                         position + 1
                     ));
                     if status == PracticeStatus::Complete {
+                        self.run.complete(self.clock.now(), incorrect);
                         self.result = format!("Complete! Correct: {correct}, Incorrect: {incorrect}");
                         self.result_is_wrong = false;
                     }

@@ -18,4 +18,5 @@ pub mod practice_engine;
 pub mod practice_session;
 pub mod progress;
 pub mod rng;
+pub mod run;
 pub mod score_adapter;

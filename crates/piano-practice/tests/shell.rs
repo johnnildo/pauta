@@ -505,3 +505,33 @@ fn going_back_wipes_the_marks_from_the_new_position_on() {
     r.c.action(Action::TapBar(0));
     assert_eq!(r.c.marks(), Vec::new(), "back to the first bar: all black");
 }
+
+#[test]
+fn a_full_run_is_timed_and_counted_and_a_skipped_bar_is_not() {
+    use piano_practice::run::RunOutcome;
+    let mut r = rig("chords-score");
+    r.c.action(Action::StartStop);
+    assert_eq!(r.c.run_clock(), None, "the clock starts on the first note");
+    play_through(&mut r);
+    assert_eq!(r.c.status(), Some(PracticeStatus::Complete));
+    let outcomes = r.c.take_run_outcomes();
+    assert!(matches!(outcomes.last(), Some(RunOutcome::Full { wrong: 0, .. })), "{outcomes:?}");
+    assert!(outcomes.contains(&RunOutcome::Furthest(100)), "{outcomes:?}");
+    let clock = r.c.run_clock().unwrap();
+    assert!(clock.full && !clock.running, "{clock:?}");
+
+    // again from the start, skipping a bar: not a full run
+    r.c.action(Action::StartStop);
+    assert_eq!(r.session().current_position, 0);
+    let first = r.expected();
+    r.chord(&first);
+    r.settle();
+    r.release(&first);
+    assert!(r.c.run_clock().unwrap().running);
+    r.c.action(Action::NextMeasure);
+    play_through(&mut r);
+    assert_eq!(r.c.status(), Some(PracticeStatus::Complete));
+    let outcomes = r.c.take_run_outcomes();
+    assert!(!outcomes.iter().any(|o| matches!(o, RunOutcome::Full { .. })), "{outcomes:?}");
+    assert!(!r.c.run_clock().unwrap().full);
+}

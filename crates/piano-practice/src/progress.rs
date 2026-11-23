@@ -1,10 +1,11 @@
-//! Where each piece was left and when: the printed number of the last bar reached and the time
-//! it was last opened from the library (Unix milliseconds), kept in a small JSON file in the library
-//! folder (`progress.json`, which the library does not list), keyed by a hash of the piece's file
-//! content, so a piece keeps its place when renamed or imported again.
+//! Where each piece was left, when, and how far it has been played ([`PieceStats`]), kept in a
+//! small JSON file in the library folder (`progress.json`, which the library does not list),
+//! keyed by a hash of the piece's file content, so a piece keeps its place when renamed or
+//! imported again.
 //!
 //! ```text
-//! { "pieces": { "9f3c...": { "last_bar": 17, "last_practised": 1795466186000 } } }
+//! { "pieces": { "9f3c...": { "last_bar": 17, "last_practised": 1795466186000, "full_runs": 3,
+//!                            "best_ms": 252900, "best_wrong": 2, "furthest_pct": 100 } } }
 //! ```
 
 use std::collections::BTreeMap;
@@ -14,15 +15,24 @@ use chrono::{DateTime, Datelike, Local};
 use serde_json::{Map, Value, json};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Entry {
-    last_bar: Option<i64>,
-    last_practised: Option<i64>,
+pub struct PieceStats {
+    /// The printed number of the last bar reached.
+    pub last_bar: Option<i64>,
+    /// When it was last opened from the library, Unix milliseconds.
+    pub last_practised: Option<i64>,
+    /// Runs from the first bar to the end without jumping forward (`run::RunTracker`).
+    pub full_runs: u32,
+    /// The fastest full run, and its wrong attempts.
+    pub best_ms: Option<u64>,
+    pub best_wrong: Option<u32>,
+    /// The furthest point played, in percent of the bars.
+    pub furthest_pct: Option<u32>,
 }
 
 #[derive(Clone, Debug)]
 pub struct Progress {
     file: PathBuf,
-    pieces: BTreeMap<String, Entry>,
+    pieces: BTreeMap<String, PieceStats>,
 }
 
 impl Progress {
@@ -32,11 +42,16 @@ impl Progress {
         let value: Option<Value> = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok());
         if let Some(pieces) = value.as_ref().and_then(|v| v.get("pieces")).and_then(Value::as_object) {
             for (key, piece) in pieces {
-                let entry = Entry {
+                let u32_of = |name: &str| piece.get(name).and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok());
+                let entry = PieceStats {
                     last_bar: piece.get("last_bar").and_then(Value::as_i64),
                     last_practised: piece.get("last_practised").and_then(Value::as_i64),
+                    full_runs: u32_of("full_runs").unwrap_or(0),
+                    best_ms: piece.get("best_ms").and_then(Value::as_u64),
+                    best_wrong: u32_of("best_wrong"),
+                    furthest_pct: u32_of("furthest_pct"),
                 };
-                if entry != Entry::default() {
+                if entry != PieceStats::default() {
                     entries.insert(key.clone(), entry);
                 }
             }
@@ -68,7 +83,28 @@ impl Progress {
         self.update(key, |e| e.last_practised = Some(at))
     }
 
-    fn update(&mut self, key: &str, change: impl FnOnce(&mut Entry)) -> std::io::Result<()> {
+    /// Everything kept about the piece with this [`piece_key`].
+    pub fn stats(&self, key: &str) -> PieceStats {
+        self.pieces.get(key).copied().unwrap_or_default()
+    }
+
+    /// Counts a full run of `ms` with `wrong` wrong attempts, the best when it is the fastest.
+    pub fn record_full_run(&mut self, key: &str, ms: u64, wrong: u32) -> std::io::Result<()> {
+        self.update(key, |e| {
+            e.full_runs += 1;
+            if e.best_ms.is_none_or(|best| ms < best) {
+                e.best_ms = Some(ms);
+                e.best_wrong = Some(wrong);
+            }
+        })
+    }
+
+    /// Records that playing got to `percent` of the piece, when further than before.
+    pub fn record_furthest(&mut self, key: &str, percent: u32) -> std::io::Result<()> {
+        self.update(key, |e| e.furthest_pct = e.furthest_pct.max(Some(percent)))
+    }
+
+    fn update(&mut self, key: &str, change: impl FnOnce(&mut PieceStats)) -> std::io::Result<()> {
         let entry = self.pieces.entry(key.to_string()).or_default();
         let before = *entry;
         change(entry);
@@ -89,6 +125,18 @@ impl Progress {
                 }
                 if let Some(at) = e.last_practised {
                     o.insert("last_practised".into(), json!(at));
+                }
+                if e.full_runs > 0 {
+                    o.insert("full_runs".into(), json!(e.full_runs));
+                }
+                if let Some(ms) = e.best_ms {
+                    o.insert("best_ms".into(), json!(ms));
+                }
+                if let Some(wrong) = e.best_wrong {
+                    o.insert("best_wrong".into(), json!(wrong));
+                }
+                if let Some(pct) = e.furthest_pct {
+                    o.insert("furthest_pct".into(), json!(pct));
                 }
                 (k.clone(), Value::Object(o))
             })
@@ -161,6 +209,22 @@ mod tests {
         let p = Progress::load(file);
         assert_eq!((p.last_bar("old"), p.last_practised("old")), (Some(27), None));
         assert_eq!((p.last_bar("new"), p.last_practised("new")), (None, Some(100)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn full_runs_keep_the_fastest_and_furthest_only_grows() {
+        let dir = std::env::temp_dir().join(format!("piano-practice-runs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("progress.json");
+        let mut p = Progress::load(file.clone());
+        p.record_furthest("k", 40).unwrap();
+        p.record_furthest("k", 20).unwrap();
+        p.record_full_run("k", 300_000, 5).unwrap();
+        p.record_full_run("k", 250_000, 2).unwrap();
+        p.record_full_run("k", 280_000, 0).unwrap();
+        let s = Progress::load(file).stats("k");
+        assert_eq!((s.full_runs, s.best_ms, s.best_wrong, s.furthest_pct), (3, Some(250_000), Some(2), Some(40)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

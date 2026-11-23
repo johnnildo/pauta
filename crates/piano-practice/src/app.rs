@@ -21,7 +21,8 @@ use crate::debug_log;
 use crate::library::{Imported, Library, Piece};
 use crate::midi::{MidiManager, MidiSink, MidirBackend};
 use crate::pauta_score_adapter::MarkKind;
-use crate::progress::{Progress, piece_key, when_label};
+use crate::progress::{PieceStats, Progress, piece_key, when_label};
+use crate::run::{RunOutcome, format_ms};
 
 slint::slint! {
     #[edition = "1.19"]
@@ -33,7 +34,7 @@ slint::slint! {
     export struct TileData { x: length, y: length, width: length, height: length, image: image }
     export struct MarkData { x: length, y: length, width: length, height: length, color: color }
     export struct BandData { x: length, y: length, width: length, height: length }
-    export struct PieceData { title: string, composer: string, last: string }
+    export struct PieceData { title: string, composer: string, last: string, runs: string, best: string }
 
     global Theme {
         out property <color> page-bg: #f4f4f5;
@@ -221,6 +222,8 @@ slint::slint! {
         in property <string> title;
         in property <string> composer;
         in property <string> last;
+        in property <string> runs;
+        in property <string> best;
         callback clicked();
         callback held();
         property <bool> held-fired;
@@ -264,6 +267,12 @@ slint::slint! {
                     font-size: 26px;
                     overflow: elide;
                 }
+            }
+            if root.runs != "": VerticalLayout {
+                alignment: center;
+                spacing: 6px;
+                Text { text: root.runs; color: Theme.text; font-size: 26px; horizontal-alignment: right; }
+                if root.best != "": Text { text: root.best; color: Theme.muted; font-size: 22px; horizontal-alignment: right; }
             }
             VerticalLayout {
                 alignment: center;
@@ -312,6 +321,8 @@ slint::slint! {
         in property <bool> midi-connected;
         in property <string> position-text;
         in property <string> state-text;
+        in property <string> timer-text;
+        in property <bool> timer-ahead;
         in property <string> result-text;
         in property <bool> result-wrong;
         in property <string> library-count;
@@ -496,6 +507,13 @@ slint::slint! {
                     HorizontalLayout {
                         spacing: 20px;
                         StatusText { text: root.position-text; horizontal-stretch: 1; }
+                        StatusText {
+                            text: root.timer-text;
+                            color: root.timer-ahead ? Theme.green : Theme.text;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                            horizontal-stretch: 1;
+                        }
                         StatusText { text: root.midi-text; horizontal-alignment: right; horizontal-stretch: 1; }
                     }
                 }
@@ -584,6 +602,8 @@ slint::slint! {
                                 title: piece.title;
                                 composer: piece.composer;
                                 last: piece.last;
+                                runs: piece.runs;
+                                best: piece.best;
                                 clicked => { root.piece-clicked(i); }
                                 held => {
                                     root.remove-index = i;
@@ -825,6 +845,8 @@ pub struct App {
     resize: Timer,
     clock_timer: Timer,
     midi_timer: Timer,
+    /// Moves the practice timer on.
+    tick_timer: Timer,
 }
 
 thread_local! {
@@ -861,6 +883,7 @@ impl App {
             resize: Timer::default(),
             clock_timer: Timer::default(),
             midi_timer: Timer::default(),
+            tick_timer: Timer::default(),
         });
         CURRENT.with(|c| *c.borrow_mut() = app.me.clone());
         app.ui.set_pages(ModelRc::from(app.page_model.clone()));
@@ -869,6 +892,12 @@ impl App {
         app.ui.set_bands(ModelRc::from(app.band_model.clone()));
         app.ui.set_pieces(ModelRc::from(app.piece_model.clone()));
         app.ui.set_midi_text("No MIDI device".into());
+        let w = app.me.clone();
+        app.tick_timer.start(TimerMode::Repeated, Duration::from_millis(250), move || {
+            if let Some(app) = w.upgrade() {
+                app.sync_timer();
+            }
+        });
 
         let w = app.me.clone();
         app.ui.on_key(move |text: slint::SharedString, ctrl: bool| w.upgrade().is_some_and(|app| app.key(&text, ctrl)));
@@ -1029,34 +1058,45 @@ impl App {
     /// by composer and title.
     pub fn refresh_library(&self) {
         let progress = self.progress.borrow();
-        let mut rows: Vec<(Piece, Option<i64>, Option<i64>)> = self
+        let mut rows: Vec<(Piece, PieceStats)> = self
             .library
             .pieces()
             .into_iter()
             .map(|p| {
-                let key = piece_key(&p.path);
-                let bar = key.as_deref().and_then(|k| progress.last_bar(k));
-                let at = key.as_deref().and_then(|k| progress.last_practised(k));
-                (p, bar, at)
+                let stats = piece_key(&p.path).map(|k| progress.stats(&k)).unwrap_or_default();
+                (p, stats)
             })
             .collect();
-        rows.sort_by_key(|&(_, _, at)| std::cmp::Reverse(at));
+        rows.sort_by_key(|(_, s)| std::cmp::Reverse(s.last_practised));
         let now = chrono::Local::now();
         self.piece_model.set_vec(
             rows.iter()
-                .map(|(p, bar, at)| {
-                    let when = at.and_then(chrono::DateTime::from_timestamp_millis).map(|t| when_label(t.into(), now));
-                    let last = match (when, bar) {
+                .map(|(p, s)| {
+                    let when = s.last_practised.and_then(chrono::DateTime::from_timestamp_millis).map(|t| when_label(t.into(), now));
+                    let last = match (when, s.last_bar) {
                         (Some(w), Some(b)) => format!("practised {w}, bar {b}"),
                         (Some(w), None) => format!("practised {w}"),
                         (None, Some(b)) => format!("last: bar {b}"),
                         (None, None) => String::new(),
                     };
-                    PieceData { title: p.title.as_str().into(), composer: p.composer.as_str().into(), last: last.into() }
+                    let (runs, best) = match (s.full_runs, s.best_ms, s.furthest_pct) {
+                        (n @ 1.., Some(ms), _) => {
+                            (format!("played {n}×"), format!("best {} · {} wrong", format_ms(ms), s.best_wrong.unwrap_or(0)))
+                        }
+                        (_, _, Some(pct)) => (format!("got to {pct}%"), String::new()),
+                        _ => (String::new(), String::new()),
+                    };
+                    PieceData {
+                        title: p.title.as_str().into(),
+                        composer: p.composer.as_str().into(),
+                        last: last.into(),
+                        runs: runs.into(),
+                        best: best.into(),
+                    }
                 })
                 .collect::<Vec<_>>(),
         );
-        let pieces: Vec<Piece> = rows.into_iter().map(|(p, _, _)| p).collect();
+        let pieces: Vec<Piece> = rows.into_iter().map(|(p, _)| p).collect();
         self.ui.set_library_count(format!("{} in your library", pieces.len()).into());
         *self.pieces.borrow_mut() = pieces;
     }
@@ -1310,8 +1350,49 @@ impl App {
         {
             debug_log::line(&format!("[app] Error: could not keep the last bar: {e}"));
         }
+        let outcomes = self.controller.borrow_mut().take_run_outcomes();
+        if let Some(key) = self.open_key.borrow().as_deref() {
+            let mut progress = self.progress.borrow_mut();
+            for outcome in outcomes {
+                let kept = match outcome {
+                    RunOutcome::Furthest(pct) => progress.record_furthest(key, pct),
+                    RunOutcome::Full { ms, wrong } => {
+                        debug_log::line(&format!("[app] Full run in {}, {wrong} wrong", format_ms(ms)));
+                        progress.record_full_run(key, ms, wrong)
+                    }
+                };
+                if let Err(e) = kept {
+                    debug_log::line(&format!("[app] Error: could not keep the run: {e}"));
+                }
+            }
+        }
+        self.sync_timer();
         self.schedule_clock();
         (changes.marks, tiles)
+    }
+
+    /// The practice timer: the run's time, against the best full run while it can still be one;
+    /// green while it is under the best.
+    fn sync_timer(&self) {
+        let clock = self.controller.borrow().run_clock();
+        let best = self.open_key.borrow().as_deref().and_then(|k| self.progress.borrow().stats(k).best_ms);
+        let (text, ahead) = match (clock, best) {
+            (None, _) => (String::new(), false),
+            (Some(c), Some(best)) if c.full => {
+                if !c.running && c.elapsed_ms == best {
+                    (format!("{} · new best", format_ms(c.elapsed_ms)), true)
+                } else {
+                    (format!("{} / best {}", format_ms(c.elapsed_ms), format_ms(best)), c.running && c.elapsed_ms < best)
+                }
+            }
+            (Some(c), _) => (format_ms(c.elapsed_ms), false),
+        };
+        if self.ui.get_timer_text() != text.as_str() {
+            self.ui.set_timer_text(text.into());
+        }
+        if self.ui.get_timer_ahead() != ahead {
+            self.ui.set_timer_ahead(ahead);
+        }
     }
 
     /// Hands the controller's marks near the viewport to the window, changing only the rows that
