@@ -75,7 +75,7 @@ pub fn setup(positions: Vec<MockPosition>, key_sig_fifths: i32) -> Harness {
 pub fn setup_unstarted(positions: Vec<MockPosition>, key_sig_fifths: i32, debounce_ms: f64) -> Harness {
     let clock = Rc::new(MockClock::new());
     let score = MockScoreAdapter::new(positions, key_sig_fifths);
-    let session = PracticeSession::new(score, clock.clone(), SessionOptions { chord_debounce_ms: debounce_ms });
+    let session = PracticeSession::new(score, clock.clone(), SessionOptions { chord_debounce_ms: debounce_ms, ..SessionOptions::default() });
     Harness { session, clock, debounce_ms }
 }
 
@@ -126,7 +126,7 @@ impl Harness {
             .rev()
             .find_map(|e| match e {
                 SessionEvent::StatusChange { status, .. } => Some(*status),
-                SessionEvent::TimingFeedback { .. } => None,
+                _ => None,
             })
             .unwrap_or(PracticeStatus::Idle)
     }
@@ -137,7 +137,7 @@ impl Harness {
             .iter()
             .filter_map(|e| match e {
                 SessionEvent::TimingFeedback { rating, offset_ms } => Some((*rating, *offset_ms)),
-                SessionEvent::StatusChange { .. } => None,
+                _ => None,
             })
             .collect()
     }
