@@ -108,7 +108,7 @@ fn menu_library_last_bar_and_hold_to_remove() {
     assert_eq!(app.controller.borrow().status(), Some(PracticeStatus::Idle));
     hw.press(" ");
     assert_eq!(app.controller.borrow().status(), Some(PracticeStatus::Idle));
-    assert_eq!(app.ui.get_pieces().row_data(0).unwrap().last, "last: bar 3");
+    assert_eq!(app.ui.get_pieces().row_data(0).unwrap().last, "practised today, bar 3");
     assert_eq!(app.ui.get_pieces().row_data(1).unwrap().last, "");
 
     // the last bar is kept in the library folder, and the piece reopens there
@@ -116,6 +116,16 @@ fn menu_library_last_bar_and_hold_to_remove() {
     app.ui.invoke_piece_clicked(0);
     assert_eq!(app.controller.borrow().current_bar(), Some(3));
     app.ui.invoke_library_clicked();
+
+    // the piece practised last goes to the top
+    app.ui.invoke_piece_clicked(2);
+    assert_eq!(app.ui.get_window_title(), "test-score.musicxml — Piano practice");
+    app.ui.invoke_library_clicked();
+    let pieces = app.ui.get_pieces();
+    let titles: Vec<String> = (0..pieces.row_count()).map(|i| pieces.row_data(i).unwrap().title.into()).collect();
+    assert_eq!(titles, ["test-score", "chords-score", "ornaments-score", "ties-score", "Pickup"]);
+    assert_eq!(pieces.row_data(0).unwrap().last, "practised today, bar 1");
+    assert_eq!(app.pieces()[0].title, "test-score", "a tap opens the row it shows");
 
     // holding a row asks to remove it; it does not open
     touch(&hw, 540.0, row_y(4), Duration::from_millis(800));

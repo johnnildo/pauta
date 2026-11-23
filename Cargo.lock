@@ -3482,6 +3482,7 @@ dependencies = [
 name = "piano-practice"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "dirs",
  "indexmap",
  "midir",

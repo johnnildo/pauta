@@ -171,10 +171,12 @@ fn every_screen_at_1080_by_1920() {
     let frame = save(&hw, "practice-loop.png");
     assert!(frame.iter().filter(|p| band_tint(p)).count() > 20_000, "the band is drawn");
 
-    // ◀ to the library, where the piece says where it was left; Menu; note recognition
+    // ◀ to the library, where the piece is on top and says when and where it was left; Menu;
+    // note recognition
     app.ui.invoke_library_clicked();
-    let row = app.ui.get_pieces().row_data(index).unwrap();
-    assert!(row.last.starts_with("last: bar "), "{:?}", row.last);
+    let row = app.ui.get_pieces().row_data(0).unwrap();
+    assert_eq!(row.title, pieces[index].title);
+    assert!(row.last.starts_with("practised today, bar "), "{:?}", row.last);
     save(&hw, "library.png");
     app.ui.invoke_menu_clicked();
     touch(&hw, 540.0, card_y(1), Duration::from_millis(30));

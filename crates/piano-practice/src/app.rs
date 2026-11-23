@@ -21,7 +21,7 @@ use crate::debug_log;
 use crate::library::{Imported, Library, Piece};
 use crate::midi::{MidiManager, MidiSink, MidirBackend};
 use crate::pauta_score_adapter::MarkKind;
-use crate::progress::{Progress, piece_key};
+use crate::progress::{Progress, piece_key, when_label};
 
 slint::slint! {
     #[edition = "1.19"]
@@ -1025,22 +1025,38 @@ impl App {
         self.pieces.borrow().clone()
     }
 
-    /// Reads the library folder again.
+    /// Reads the library folder again: the most recently practised pieces first, then the rest
+    /// by composer and title.
     pub fn refresh_library(&self) {
-        let pieces = self.library.pieces();
         let progress = self.progress.borrow();
+        let mut rows: Vec<(Piece, Option<i64>, Option<i64>)> = self
+            .library
+            .pieces()
+            .into_iter()
+            .map(|p| {
+                let key = piece_key(&p.path);
+                let bar = key.as_deref().and_then(|k| progress.last_bar(k));
+                let at = key.as_deref().and_then(|k| progress.last_practised(k));
+                (p, bar, at)
+            })
+            .collect();
+        rows.sort_by_key(|&(_, _, at)| std::cmp::Reverse(at));
+        let now = chrono::Local::now();
         self.piece_model.set_vec(
-            pieces
-                .iter()
-                .map(|p| {
-                    let last = piece_key(&p.path)
-                        .and_then(|k| progress.last_bar(&k))
-                        .map(|bar| format!("last: bar {bar}"))
-                        .unwrap_or_default();
+            rows.iter()
+                .map(|(p, bar, at)| {
+                    let when = at.and_then(chrono::DateTime::from_timestamp_millis).map(|t| when_label(t.into(), now));
+                    let last = match (when, bar) {
+                        (Some(w), Some(b)) => format!("practised {w}, bar {b}"),
+                        (Some(w), None) => format!("practised {w}"),
+                        (None, Some(b)) => format!("last: bar {b}"),
+                        (None, None) => String::new(),
+                    };
                     PieceData { title: p.title.as_str().into(), composer: p.composer.as_str().into(), last: last.into() }
                 })
                 .collect::<Vec<_>>(),
         );
+        let pieces: Vec<Piece> = rows.into_iter().map(|(p, _, _)| p).collect();
         self.ui.set_library_count(format!("{} in your library", pieces.len()).into());
         *self.pieces.borrow_mut() = pieces;
     }
@@ -1076,9 +1092,15 @@ impl App {
         let Some(piece) = self.pieces.borrow().get(index).cloned() else { return };
         debug_log::line(&format!("[app] Opening {} ({})", piece.title, piece.path.display()));
         // read before opening, which records the first bar until the jump below
-        let last = piece_key(&piece.path).and_then(|k| self.progress.borrow().last_bar(&k));
+        let key = piece_key(&piece.path);
+        let last = key.as_deref().and_then(|k| self.progress.borrow().last_bar(k));
         if !self.open(&piece.path) {
             return;
+        }
+        if let Some(k) = &key
+            && let Err(e) = self.progress.borrow_mut().set_last_practised(k, chrono::Utc::now().timestamp_millis())
+        {
+            debug_log::line(&format!("[app] Error: could not keep when the piece was practised: {e}"));
         }
         if let Some(bar) = last {
             debug_log::line(&format!("[app] Back at bar {bar}"));
