@@ -211,6 +211,11 @@ impl PageTiles {
     /// The score's cursor rectangle in the document.
     pub fn cursor_rect(&self, score: &Score) -> Option<Rect> {
         let (page, r) = score.cursor_rect()?;
+        self.document_rect(page, r)
+    }
+
+    /// A rectangle in page `page`'s px, in the document.
+    pub fn document_rect(&self, page: usize, r: Rect) -> Option<Rect> {
         Some(Rect { x: GAP + r.x, y: self.page_tops.get(page)? + r.y, ..r })
     }
 }

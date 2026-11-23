@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use piano_practice::clock::{Clock, RealClock};
 use piano_practice::controller::{Action, Controller};
 use piano_practice::midi::MidiSink;
+use piano_practice::pauta_score_adapter::MarkKind;
 use piano_practice::practice_session::{PracticeStatus, SessionOptions};
 
 const DEBOUNCE_MS: f64 = 30.0;
@@ -139,7 +140,8 @@ fn plays_each_fixture_to_the_end() {
 
         let first = r.expected();
         r.chord(&first[..1]);
-        assert!(!r.c.take_changes().dirty_pages.is_empty(), "{name}: the note turns green at once");
+        assert!(r.c.take_changes().marks, "{name}: the note turns green at once");
+        assert!(r.c.marks().iter().any(|m| m.kind == MarkKind::Green), "{name}");
         r.release(&first[..1]);
         r.settle();
 
@@ -167,17 +169,17 @@ fn a_wrong_note_is_flagged_until_released() {
     r.settle();
     let s = r.session();
     assert_eq!((s.correct_count, s.incorrect_count, s.current_position), (0, 1, 0));
-    let score = r.c.loaded.as_ref().unwrap().score();
-    let pages: Vec<usize> = score.wrong_note_overlays().filter(|o| o.midi_pitch == wrong).map(|o| o.page).collect();
-    assert_eq!(pages.len(), 1, "a red overlay");
-    let changes = r.c.take_changes();
-    assert!(changes.dirty_pages.contains(&pages[0]));
+    let adapter = r.session().score();
+    assert_eq!(adapter.wrong_note_overlays().filter(|o| o.midi_pitch == wrong).count(), 1, "a red overlay");
+    assert_eq!(adapter.score().wrong_note_overlays().count(), 0, "drawn over the page, not into it");
+    assert!(r.c.take_changes().marks);
+    assert_eq!(r.c.marks().iter().filter(|m| m.kind == MarkKind::Wrong).count(), 1);
     assert!(r.c.view().result.starts_with("wrong: "), "{:?}", r.c.view());
     assert!(r.c.view().result_is_wrong);
 
     r.release(&[wrong]);
-    assert_eq!(r.c.loaded.as_ref().unwrap().score().wrong_note_overlays().count(), 0, "cleared on release");
-    assert!(r.c.take_changes().dirty_pages.contains(&pages[0]));
+    assert_eq!(r.session().score().wrong_note_overlays().count(), 0, "cleared on release");
+    assert!(r.c.take_changes().marks);
 
     // as TS: after a wrong attempt the whole position is played again
     let expected = r.expected();

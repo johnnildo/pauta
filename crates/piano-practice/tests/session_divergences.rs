@@ -186,3 +186,50 @@ fn the_log_names_the_printed_measure_number() {
     assert!(log.iter().any(|l| l.starts_with("[P1 M0] ")), "{log:?}");
     assert!(log.iter().any(|l| l.starts_with("[P4 M2] ")), "{log:?}");
 }
+
+/// Notes reach the session late when the UI thread is busy (colouring redraws the page): the
+/// chord window runs on the notes' own times.
+mod judging_from_event_times {
+    use super::*;
+    use piano_practice::clock::{Clock, millis};
+
+    #[test]
+    fn a_complete_chord_is_judged_the_gap_after_its_completing_note() {
+        let mut h = setup(vec![pos(&[note(60), note(64)]), pos(&[note(67)])], 0);
+        let t0 = h.clock.now();
+        h.session.note_on(60, t0);
+        // E4 is played 25 ms after C4 and handled 30 ms after that
+        h.tick(55.0);
+        h.session.note_on(64, t0 + millis(25.0));
+        // judged 40 ms (the hand-on gap) after E4 was played: 65 ms after t0, not 155
+        h.tick(9.0);
+        assert_eq!(h.session.current_position, 0, "64 ms");
+        h.tick(2.0);
+        assert_eq!(h.counts(), (1, 0, 1), "66 ms");
+    }
+
+    #[test]
+    fn an_incomplete_window_closes_a_debounce_after_its_last_note_was_played() {
+        let mut h = setup(vec![pos(&[note(60), note(64)]), pos(&[note(67)])], 0);
+        let t0 = h.clock.now();
+        h.tick(30.0);
+        h.session.note_on(60, t0);
+        h.tick(69.0);
+        assert_eq!(h.session.note_on_buffer, [60], "99 ms: still open");
+        h.tick(2.0);
+        assert!(h.session.note_on_buffer.is_empty(), "101 ms: closed, 100 ms after C4 was played");
+        assert_eq!(h.counts(), (0, 0, 0));
+    }
+
+    #[test]
+    fn an_extra_key_within_the_gap_still_makes_the_chord_wrong() {
+        let mut h = setup(vec![pos(&[note(60), note(64)]), pos(&[note(67)])], 0);
+        let t0 = h.clock.now();
+        h.session.note_on(60, t0);
+        h.session.note_on(64, t0);
+        h.tick(20.0);
+        h.session.note_on(61, t0 + millis(20.0));
+        h.flush();
+        assert_eq!(h.counts(), (0, 1, 0));
+    }
+}

@@ -69,6 +69,21 @@ reusable where needed). GPL-3.0-only, like pauta-viewer, because of Slint.
      measures 7, 15, 23). A bare `<wavy-line type="start">` without `<trill-mark/>` is not a
      trill: pauta keeps the wavy line only for tab notes, so the app's adapter cannot see it
      without reading the MusicXML itself.
+   - **Lag from key to cursor** (João felt it; his log showed the UI thread blocked about 55 ms
+     after each note, every window judged 100 ms after the last note was *handled*). Two
+     DIVERGENCEs: (a) green notes and wrong-note ellipses are drawn by the window over the
+     page images (`pauta_score_adapter::Mark`, Slint rectangles, only those near the viewport)
+     instead of being drawn into them, so a colour change no longer draws the page again; a
+     green note is its head only (TS also greened the stem, flag and accidentals at
+     completion); (b) the chord window's deadline uses the notes' event times, and a window
+     that completes the position closes `hand_on_gap_ms` (40 ms) after the completing note
+     instead of 100 ms after the last (an extra key within the gap is still wrong). Ornament
+     steps keep the 100 ms debounce. Measured by `tests/latency.rs` (nocturne, headless
+     1080 x 1920, release, i9-9900K): UI work per note-on 35 ms → under 0.1 ms, for the
+     advance 52 ms → 0.1 ms, last key to cursor moved 152 ms → 41 ms (median). The debug log
+     keeps `[perf] UI busy ...` per pump and `judged N ms after the last note` per window, to
+     check on the piano PC. The software renderer pays about 65 µs a frame per mark (headless);
+     a GPU renderer does not care.
    - The nocturne tests (`pauta_adapter.rs` `nocturne`, shell `the_nocturne_...`) read
      `~/Documents/piano-scores/library/chopin-nocturne-op9-no2.musicxml` (or
      `$PIANO_PRACTICE_NOCTURNE`) and skip without it: it is a MuseScore user's score, not in

@@ -84,7 +84,7 @@ impl Harness {
     }
 
     fn overlays(&self) -> usize {
-        self.session.score().score().wrong_note_overlays().count()
+        self.session.score().wrong_note_overlays().count()
     }
 }
 

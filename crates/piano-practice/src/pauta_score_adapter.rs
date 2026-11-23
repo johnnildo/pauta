@@ -1,19 +1,39 @@
 //! `ScoreAdapter` on `pauta::score::Score`, in place of `src/renderer/osmd-score-adapter.ts`
 //! (whose OSMD and SVG work `Score` does).
+//!
+//! DIVERGENCE (lag, 22-Nov-2026): green notes and wrong-note ellipses are [`Mark`]s the window
+//! draws over the page images, not colours drawn into them as TS (and `Score`) do: drawing a
+//! long one-page score again for each note blocked the UI thread for 35-55 ms. A green note is
+//! its head only (TS also coloured the stem, flag and accidentals at completion).
 
-use std::collections::BTreeSet;
-
-use pauta::score::Score;
+use indexmap::IndexMap;
+use pauta::score::{Rect, Score, WrongNoteOverlay};
 
 use crate::score_adapter::{Direction, NoteInfo, ScoreAdapter};
+
+/// Feedback drawn over a page, in page px.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mark {
+    pub page: usize,
+    pub rect: Rect,
+    pub kind: MarkKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarkKind {
+    /// A notehead played right: filled green over the head.
+    Green,
+    /// A wrong note: TS's red ellipse where the played pitch would sit.
+    Wrong,
+}
 
 pub struct PautaScoreAdapter {
     score: Score,
     scroll_requested: bool,
-    /// Pages whose colours or overlays changed since the last [`PautaScoreAdapter::take_dirty_pages`].
-    dirty_pages: BTreeSet<usize>,
-    /// Pages with colours, which `render` clears.
-    coloured_pages: BTreeSet<usize>,
+    /// Green heads by stave note id and head index.
+    greens: IndexMap<(String, usize), Mark>,
+    wrongs: IndexMap<i32, WrongNoteOverlay>,
+    marks_changed: bool,
 }
 
 impl PautaScoreAdapter {
@@ -21,8 +41,9 @@ impl PautaScoreAdapter {
         PautaScoreAdapter {
             score,
             scroll_requested: false,
-            dirty_pages: BTreeSet::new(),
-            coloured_pages: BTreeSet::new(),
+            greens: IndexMap::new(),
+            wrongs: IndexMap::new(),
+            marks_changed: false,
         }
     }
 
@@ -45,28 +66,52 @@ impl PautaScoreAdapter {
         std::mem::take(&mut self.scroll_requested)
     }
 
-    /// The pages whose colours or overlays the practice logic changed since the last call: a
-    /// window drawing the pages draws these again.
-    pub fn take_dirty_pages(&mut self) -> BTreeSet<usize> {
-        std::mem::take(&mut self.dirty_pages)
+    /// Whether the marks changed since the last call.
+    pub fn take_marks_changed(&mut self) -> bool {
+        std::mem::take(&mut self.marks_changed)
     }
 
-    /// Forgets the colours' pages, after something outside this adapter (a new layout) dropped
-    /// them.
+    /// The green heads, then the wrong-note ellipses (drawn on top).
+    pub fn marks(&self) -> Vec<Mark> {
+        let zoom = self.score.osmd().zoom;
+        let wrongs = self.wrongs.values().map(|o| Mark {
+            page: o.page,
+            rect: Rect { x: (o.cx - o.rx) * zoom, y: (o.cy - o.ry) * zoom, width: 2.0 * o.rx * zoom, height: 2.0 * o.ry * zoom },
+            kind: MarkKind::Wrong,
+        });
+        self.greens.values().copied().chain(wrongs).collect()
+    }
+
+    /// The wrong-note ellipses shown, in the order they were added.
+    pub fn wrong_note_overlays(&self) -> impl Iterator<Item = &WrongNoteOverlay> {
+        self.wrongs.values()
+    }
+
+    /// Forgets every mark, after a new layout moved the notes.
     pub fn forget_colours(&mut self) {
-        self.coloured_pages.clear();
-        self.dirty_pages.clear();
+        self.greens.clear();
+        self.wrongs.clear();
+        self.marks_changed = true;
     }
 
-    fn cursor_pages_coloured(&mut self) {
+    /// Greens (or with an empty colour, un-greens) the heads under the cursor that `keep` picks.
+    fn colour_heads(&mut self, color: &str, keep: impl Fn(i32) -> bool) {
+        let zoom = self.score.osmd().zoom;
         for b in self.score.note_boxes_at_cursor() {
-            self.dirty_pages.insert(b.page);
-            self.coloured_pages.insert(b.page);
+            if !keep(b.midi_pitch) {
+                continue;
+            }
+            let key = (b.stave_note_id, b.head_index);
+            if color.is_empty() {
+                self.greens.shift_remove(&key);
+            } else {
+                let h = b.head;
+                // a pixel more all round covers the slanted head's tips
+                let rect = Rect { x: h.x * zoom - 1.0, y: h.y * zoom - 1.0, width: h.width * zoom + 2.0, height: h.height * zoom + 2.0 };
+                self.greens.insert(key, Mark { page: b.page, rect, kind: MarkKind::Green });
+            }
+            self.marks_changed = true;
         }
-    }
-
-    fn overlay_page(&self, pitch: i32) -> Option<usize> {
-        self.score.wrong_note_overlays().find(|o| o.midi_pitch == pitch).map(|o| o.page)
     }
 }
 
@@ -133,28 +178,36 @@ impl ScoreAdapter for PautaScoreAdapter {
     }
 
     fn color_all_notes_at_cursor(&mut self, color: &str) {
-        self.score.color_notes_at_cursor(color);
-        self.cursor_pages_coloured();
+        self.colour_heads(color, |_| true);
     }
 
     fn color_note_by_pitch(&mut self, pitch: i32, color: &str) {
-        self.score.color_note_by_pitch(pitch, color);
-        self.cursor_pages_coloured();
+        self.colour_heads(color, |p| p == pitch);
     }
 
+    /// `Score` places the ellipse; it is taken out of the score again so that the page images
+    /// never contain it.
     fn show_wrong_note_overlay(&mut self, pitch: i32) {
         self.score.show_wrong_note_overlay(pitch);
-        self.dirty_pages.extend(self.overlay_page(pitch));
+        let overlay = self.score.wrong_note_overlays().find(|o| o.midi_pitch == pitch).cloned();
+        self.score.remove_wrong_note_overlay(pitch);
+        if let Some(o) = overlay {
+            self.wrongs.insert(pitch, o);
+            self.marks_changed = true;
+        }
     }
 
     fn remove_wrong_note_overlay(&mut self, pitch: i32) {
-        self.dirty_pages.extend(self.overlay_page(pitch));
-        self.score.remove_wrong_note_overlay(pitch);
+        if self.wrongs.shift_remove(&pitch).is_some() {
+            self.marks_changed = true;
+        }
     }
 
     fn remove_all_wrong_note_overlays(&mut self) {
-        self.dirty_pages.extend(self.score.wrong_note_overlays().map(|o| o.page));
-        self.score.remove_all_wrong_note_overlays();
+        if !self.wrongs.is_empty() {
+            self.wrongs.clear();
+            self.marks_changed = true;
+        }
     }
 
     fn scroll_cursor_into_view(&mut self) {
@@ -166,10 +219,12 @@ impl ScoreAdapter for PautaScoreAdapter {
     }
 
     /// The TS adapter re-renders OSMD here, which the session only does to drop the colours of
-    /// the last run; `Score` drops them without a new layout.
+    /// the last run.
     fn render(&mut self) {
-        self.score.clear_colors();
-        self.remove_all_wrong_note_overlays();
-        self.dirty_pages.append(&mut self.coloured_pages);
+        if !self.greens.is_empty() || !self.wrongs.is_empty() {
+            self.greens.clear();
+            self.wrongs.clear();
+            self.marks_changed = true;
+        }
     }
 }

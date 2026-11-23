@@ -2,7 +2,6 @@
 //! toolbar and keyboard actions, and the texts the window shows (`app.rs` draws them). The TS
 //! counterpart is the wiring in `src/renderer/app.ts`.
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -13,7 +12,7 @@ use crate::clock::{Clock, RealClock};
 use crate::debug_log;
 use crate::midi::MidiMessage;
 use crate::midi_input::{NoteEvent, note_event};
-use crate::pauta_score_adapter::{PautaScoreAdapter, measure_numbers};
+use crate::pauta_score_adapter::{Mark, PautaScoreAdapter, measure_numbers};
 use crate::practice_session::{PracticeSession, PracticeStatus, SessionEvent, SessionOptions, pitch_name};
 use crate::score_adapter::{GREEN, ScoreAdapter};
 
@@ -82,8 +81,8 @@ impl Loaded {
 /// What changed for the window since the last [`Controller::take_changes`].
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Changes {
-    /// Pages whose colours or overlays changed.
-    pub dirty_pages: BTreeSet<usize>,
+    /// The green notes or wrong-note ellipses changed (`PautaScoreAdapter::marks`).
+    pub marks: bool,
     /// The practice logic asked for the cursor to be scrolled into view.
     pub scroll: bool,
 }
@@ -291,11 +290,16 @@ impl Controller {
         }
     }
 
-    /// Pages to draw again and a scroll request, since the last call.
+    /// Changed marks and a scroll request, since the last call.
     pub fn take_changes(&mut self) -> Changes {
         let Some(l) = &mut self.loaded else { return Changes::default() };
         let adapter = l.session.score_mut();
-        Changes { dirty_pages: adapter.take_dirty_pages(), scroll: adapter.take_scroll_request() }
+        Changes { marks: adapter.take_marks_changed(), scroll: adapter.take_scroll_request() }
+    }
+
+    /// The marks to draw over the pages.
+    pub fn marks(&self) -> Vec<Mark> {
+        self.loaded.as_ref().map(|l| l.session.score().marks()).unwrap_or_default()
     }
 
     /// Lays the score out again for a new width: the cursor goes back to its position and the
@@ -321,7 +325,6 @@ impl Controller {
         for p in wrongs {
             adapter.show_wrong_note_overlay(p);
         }
-        adapter.take_dirty_pages();
         Ok(())
     }
 

@@ -22,6 +22,11 @@
 //!
 //! DIVERGENCE (APP-PLAN bug 14): `start` and `jump_to` drop the open chord window.
 //!
+//! DIVERGENCE (João, 22-Nov-2026, lag): the chord window's deadline is taken from the notes'
+//! event times, not from when they were handled, and a window whose notes complete the position
+//! closes `hand_on_gap_ms` after the completing note instead of a full debounce after the last
+//! (see `window_deadline`). TS restarted the debounce from handling time on every note.
+//!
 //! DIVERGENCE (João, 22-Nov-2026): `jump_to` moves the cursor while stopped too (TS only while
 //! practising), and [`PracticeSession::start_at_cursor`] starts from the cursor; `start` still
 //! starts from the beginning, as TS.
@@ -446,10 +451,27 @@ impl<S: ScoreAdapter> PracticeSession<S> {
             self.on_chord_window_closed();
             return;
         }
-        // DIVERGENCE (bug 11): TS restarts the full debounce on every note, so a steady stream
-        // (a fast trill) never closes the window.
-        let cap = (self.window_opened + self.max_chord_window).saturating_duration_since(now);
-        self.debounce_timer = Some(self.clock.set_timeout(self.chord_debounce.min(cap)));
+        self.debounce_timer = Some(self.clock.set_timeout(self.window_deadline().saturating_duration_since(now)));
+    }
+
+    /// When the open chord window closes. DIVERGENCE (lag): a complete position closes
+    /// `hand_on_gap` after its completing note (an extra key within the gap still makes it
+    /// wrong), anything else `chord_debounce` after its last note, both from the notes' event
+    /// times (handling lags them by the UI thread's work). DIVERGENCE (bug 11): never later than
+    /// `max_chord_window` after the window opened; TS restarts the full debounce on every note,
+    /// so a steady stream (a fast trill) never closes it.
+    fn window_deadline(&self) -> Timestamp {
+        let times = &self.note_on_times;
+        let in_step = times.len() == self.note_on_buffer.len() && !times.is_empty();
+        let last = if in_step { times[times.len() - 1] } else { self.last_note_arrival };
+        let mut deadline = last + self.chord_debounce;
+        if in_step
+            && self.ornament_state.is_none()
+            && let Some(k) = self.completing_note(&self.note_on_buffer)
+        {
+            deadline = deadline.min(times[k] + self.hand_on_gap.min(self.chord_debounce));
+        }
+        deadline.min(self.window_opened + self.max_chord_window)
     }
 
     pub fn note_off(&mut self, pitch: i32, _at: Timestamp) {
@@ -662,16 +684,21 @@ impl<S: ScoreAdapter> PracticeSession<S> {
     /// complete it: up to the completing note, and the notes less than `hand_on_gap` after it.
     /// `None` while the position is not complete.
     fn completing_prefix(&self, note_buffer: &[i32], times: &[Timestamp]) -> Option<usize> {
-        let mut seen = IndexSet::new();
-        let k = note_buffer.iter().enumerate().find_map(|(k, &p)| {
-            seen.insert(p);
-            (evaluate_chord_window(&seen, self.practice_state()) == EvalResult::Matched).then_some(k)
-        })?;
+        let k = self.completing_note(note_buffer)?;
         if times.len() != note_buffer.len() {
             return Some(k + 1);
         }
         let until = times[k] + self.hand_on_gap;
         Some(k + 1 + times[k + 1..].iter().take_while(|&&t| t < until).count())
+    }
+
+    /// The index of the note that completes the current position, if the window's notes do.
+    fn completing_note(&self, note_buffer: &[i32]) -> Option<usize> {
+        let mut seen = IndexSet::new();
+        note_buffer.iter().enumerate().find_map(|(k, &p)| {
+            seen.insert(p);
+            (evaluate_chord_window(&seen, self.practice_state()) == EvalResult::Matched).then_some(k)
+        })
     }
 
     fn on_chord_window_closed(&mut self) {
@@ -711,11 +738,18 @@ impl<S: ScoreAdapter> PracticeSession<S> {
             }
         }
         let played_pitches: IndexSet<i32> = note_buffer.iter().copied().collect();
+        // for the lag between the last key and the judgement (the cursor moves right after)
+        let judged = match note_times.last() {
+            Some(&t) if note_times.len() == note_buffer.len() => {
+                format!(" | judged {:.0} ms after the last note", self.clock.now().ms_since(t))
+            }
+            _ => String::new(),
+        };
 
         let result = evaluate_chord_window(&played_pitches, self.practice_state());
         let played = split_by_staff(played_pitches.iter().copied(), &self.staff_map);
         let expected = split_by_staff(self.expected_pitches.iter().copied(), &self.staff_map);
-        self.log(format!("Played: {played} | Expected: {expected}"));
+        self.log(format!("Played: {played} | Expected: {expected}{judged}"));
         if result == EvalResult::Ignored {
             self.log("Only tolerated pitches, ignoring");
             return;
@@ -808,8 +842,7 @@ impl<S: ScoreAdapter> PracticeSession<S> {
             self.on_chord_window_closed();
             return;
         }
-        let delay = (self.last_note_arrival + self.chord_debounce).saturating_duration_since(now);
-        self.debounce_timer = Some(self.clock.set_timeout(delay));
+        self.debounce_timer = Some(self.clock.set_timeout(self.window_deadline().saturating_duration_since(now)));
     }
 
     fn flag_wrong_notes(&mut self, wrong_pitches: &[i32]) {
