@@ -171,11 +171,11 @@ slint::slint! {
             }
             Rectangle {
                 background: #2d2d2d;
+                height: 48px;
                 HorizontalLayout {
                     padding-left: 14px;
                     padding-right: 14px;
                     spacing: 24px;
-                    min-height: 44px;
                     Text {
                         text: root.midi-text;
                         color: #a1a1aa;
