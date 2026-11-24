@@ -8,7 +8,7 @@
 //! the window's width after resizing settles, as in pauta-viewer. The icons are simple paths drawn
 //! for this app (no icon set, so no licence to carry).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
@@ -306,6 +306,8 @@ slint::slint! {
         in property <[TileData]> tiles;
         in property <[MarkData]> marks;
         in property <[BandData]> bands;
+        in property <[BandData]> greys;
+        in property <string> loop-hint;
         in property <length> content-width;
         in property <length> content-height;
         in property <bool> cursor-visible;
@@ -361,6 +363,8 @@ slint::slint! {
         callback next-measure-clicked();
         callback loop-clicked();
         callback score-tapped(length, length);
+        callback score-pressed(length, length);
+        callback score-dragged(length, length);
         callback letters-again-clicked();
         callback key(string, bool) -> bool;
         callback goto-accepted(string);
@@ -413,7 +417,7 @@ slint::slint! {
                         clicked => { root.next-measure-clicked(); }
                     }
                     Button {
-                        text: "Loop";
+                        text: root.choosing-loop ? "Cancel" : "Loop";
                         icon: Icons.loop;
                         accent: root.loop-active;
                         enabled: root.can-navigate;
@@ -459,6 +463,14 @@ slint::slint! {
                             border-radius: 8px;
                             background: rgba(37, 99, 235, 0.11);
                         }
+                        // choosing or playing a loop: the bars outside it greyed out
+                        for grey in root.greys: Rectangle {
+                            x: view.left + grey.x;
+                            y: grey.y;
+                            width: grey.width;
+                            height: grey.height;
+                            background: rgba(255, 255, 255, 0.7);
+                        }
                         // green heads and wrong-note ellipses, drawn over the page images
                         for mark in root.marks: Rectangle {
                             x: view.left + mark.x;
@@ -484,7 +496,35 @@ slint::slint! {
                             y: 0px;
                             width: view.content-width;
                             height: max(root.content-height, view.visible-height);
+                            pointer-event(event) => {
+                                if event.kind == PointerEventKind.down {
+                                    root.score-pressed(self.mouse-x - view.left, self.mouse-y);
+                                }
+                            }
+                            // a finger held still for a moment before moving (a quick swipe scrolls)
+                            moved => { root.score-dragged(self.mouse-x - view.left, self.mouse-y); }
                             clicked => { root.score-tapped(self.mouse-x - view.left, self.mouse-y); }
+                        }
+                    }
+                    if root.loop-hint != "": Rectangle {
+                        x: 16px;
+                        y: 16px;
+                        width: parent.width - 32px;
+                        height: hint.preferred-height + 36px;
+                        border-radius: Theme.radius;
+                        background: Theme.accent;
+                        drop-shadow-blur: 14px;
+                        drop-shadow-color: #00000040;
+                        hint := Text {
+                            x: 24px;
+                            width: parent.width - 48px;
+                            text: root.loop-hint;
+                            color: white;
+                            font-size: 27px;
+                            font-weight: 600;
+                            wrap: word-wrap;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
                         }
                     }
                 }
@@ -862,6 +902,10 @@ pub struct App {
     tile_model: Rc<VecModel<TileData>>,
     mark_model: Rc<VecModel<MarkData>>,
     band_model: Rc<VecModel<BandData>>,
+    grey_model: Rc<VecModel<BandData>>,
+    /// The bar a finger went down on, and whether it has dragged off it since.
+    press_bar: Cell<Option<usize>>,
+    dragged: Cell<bool>,
     library: Library,
     progress: RefCell<Progress>,
     pieces: RefCell<Vec<Piece>>,
@@ -901,6 +945,9 @@ impl App {
             tile_model: Rc::new(VecModel::default()),
             mark_model: Rc::new(VecModel::default()),
             band_model: Rc::new(VecModel::default()),
+            grey_model: Rc::new(VecModel::default()),
+            press_bar: Cell::new(None),
+            dragged: Cell::new(false),
             library,
             progress: RefCell::new(progress),
             pieces: RefCell::new(Vec::new()),
@@ -918,6 +965,7 @@ impl App {
         app.ui.set_tiles(ModelRc::from(app.tile_model.clone()));
         app.ui.set_marks(ModelRc::from(app.mark_model.clone()));
         app.ui.set_bands(ModelRc::from(app.band_model.clone()));
+        app.ui.set_greys(ModelRc::from(app.grey_model.clone()));
         app.ui.set_pieces(ModelRc::from(app.piece_model.clone()));
         app.ui.set_midi_text("No MIDI device".into());
         let w = app.me.clone();
@@ -976,6 +1024,18 @@ impl App {
         app.ui.on_score_tapped(move |x, y| {
             if let Some(app) = w.upgrade() {
                 app.tap_score(x as f64, y as f64);
+            }
+        });
+        let w = app.me.clone();
+        app.ui.on_score_pressed(move |x, y| {
+            if let Some(app) = w.upgrade() {
+                app.press_score(x as f64, y as f64);
+            }
+        });
+        let w = app.me.clone();
+        app.ui.on_score_dragged(move |x, y| {
+            if let Some(app) = w.upgrade() {
+                app.drag_score(x as f64, y as f64);
             }
         });
         let w = app.me.clone();
@@ -1264,17 +1324,54 @@ impl App {
     /// A tap on the score at (`x`, `y`) in the document (the pages' coordinates): see
     /// [`Action::TapBar`].
     pub fn tap_score(&self, x: f64, y: f64) {
-        let bar = {
-            let c = self.controller.borrow();
-            let pages = self.pages.borrow();
-            let (Some(l), Some(p)) = (c.loaded.as_ref(), pages.as_ref()) else { return };
-            let rects = p.page_rects(l.score());
-            let Some((page, r)) = rects.iter().enumerate().find(|(_, r)| y >= r.y && y < r.y + r.height) else { return };
-            l.bar_at(page, x - r.x, y - r.y)
-        };
-        if let Some(bar) = bar {
+        if self.dragged.replace(false) {
+            // the end of a drag: while choosing, the loop is the bars shown
+            let reach = self.controller.borrow().loaded.as_ref().and_then(|l| l.loop_reach);
+            if let (Some(LoopChoice::Last(_)), Some(to)) = (self.loop_choice(), reach) {
+                self.action(Action::TapBar(to));
+            }
+            return;
+        }
+        if let Some(bar) = self.bar_under(x, y) {
             self.action(Action::TapBar(bar));
         }
+    }
+
+    /// A finger down on the score at (`x`, `y`) in the document.
+    pub fn press_score(&self, x: f64, y: f64) {
+        self.press_bar.set(self.bar_under(x, y));
+        self.dragged.set(false);
+    }
+
+    /// A finger held on the score and moved to (`x`, `y`) (a quick swipe scrolls instead):
+    /// while a loop is chosen, the bars from the one pressed to the one under the finger.
+    pub fn drag_score(&self, x: f64, y: f64) {
+        let Some(bar) = self.bar_under(x, y) else { return };
+        if !self.dragged.get() {
+            if self.press_bar.get() == Some(bar) {
+                return;
+            }
+            self.dragged.set(true);
+            if self.loop_choice() == Some(LoopChoice::First)
+                && let Some(first) = self.press_bar.get()
+            {
+                self.action(Action::TapBar(first));
+            }
+        }
+        let reach = self.controller.borrow().loaded.as_ref().and_then(|l| l.loop_reach);
+        if matches!(self.loop_choice(), Some(LoopChoice::Last(_))) && reach != Some(bar) {
+            self.action(Action::ReachBar(bar));
+        }
+    }
+
+    /// The bar at (`x`, `y`) in the document, if any.
+    fn bar_under(&self, x: f64, y: f64) -> Option<usize> {
+        let c = self.controller.borrow();
+        let pages = self.pages.borrow();
+        let (Some(l), Some(p)) = (c.loaded.as_ref(), pages.as_ref()) else { return None };
+        let rects = p.page_rects(l.score());
+        let (page, r) = rects.iter().enumerate().find(|(_, r)| y >= r.y && y < r.y + r.height)?;
+        l.bar_at(page, x - r.x, y - r.y)
     }
 
     /// Keys as in the TS app: j/k one position, J/K one measure, Ctrl+G go to (a measure here,
@@ -1360,6 +1457,7 @@ impl App {
         self.ui.set_result_text(v.result.into());
         self.ui.set_result_wrong(v.result_is_wrong);
         self.ui.set_loop_active(v.loop_active);
+        self.ui.set_loop_hint(v.loop_hint.as_str().into());
         let choosing = c.loaded.as_ref().is_some_and(|l| l.loop_choice.is_some());
         self.ui.set_choosing_loop(choosing);
         if let Some(letters) = &c.letters {
@@ -1465,29 +1563,37 @@ impl App {
         }
     }
 
-    /// The band behind the looped bars, one rectangle per bar.
+    /// The band behind the loop's bars, one rectangle per bar, and the grey over the others.
     fn sync_bands(&self) {
-        let bands: Vec<BandData> = {
+        let (bands, greys): (Vec<BandData>, Vec<BandData>) = {
             let c = self.controller.borrow();
             let pages = self.pages.borrow();
             match (c.loaded.as_ref(), pages.as_ref()) {
-                (Some(l), Some(p)) if l.loop_bars.is_some() => l
-                    .loop_boxes()
-                    .into_iter()
-                    .filter_map(|(page, r)| {
-                        let r = pauta::score::Rect { y: r.y - BAND_MARGIN, height: r.height + 2.0 * BAND_MARGIN, ..r };
+                (Some(l), Some(p)) => {
+                    let data = |page: usize, r: pauta::score::Rect| {
                         let r = p.document_rect(page, r)?;
                         Some(BandData { x: r.x as f32, y: r.y as f32, width: r.width as f32, height: r.height as f32 })
-                    })
-                    .collect(),
-                _ => Vec::new(),
+                    };
+                    let bands = l.loop_boxes().into_iter().filter_map(|(page, r)| {
+                        data(page, pauta::score::Rect { y: r.y - BAND_MARGIN, height: r.height + 2.0 * BAND_MARGIN, ..r })
+                    });
+                    (bands.collect(), l.greyed_regions().into_iter().filter_map(|(page, r)| data(page, r)).collect())
+                }
+                _ => (Vec::new(), Vec::new()),
             }
         };
-        let same = self.band_model.row_count() == bands.len()
-            && bands.iter().enumerate().all(|(i, b)| self.band_model.row_data(i).as_ref() == Some(b));
-        if !same {
-            self.band_model.set_vec(bands);
+        for (model, rows) in [(&self.band_model, bands), (&self.grey_model, greys)] {
+            let same = model.row_count() == rows.len()
+                && rows.iter().enumerate().all(|(i, b)| model.row_data(i).as_ref() == Some(b));
+            if !same {
+                model.set_vec(rows);
+            }
         }
+    }
+
+    /// The greyed-out regions shown, for tests.
+    pub fn greys(&self) -> Vec<BandData> {
+        self.grey_model.iter().collect()
     }
 
     /// Every bar's box in the document (the pages' coordinates), by its index in

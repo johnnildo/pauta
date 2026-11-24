@@ -56,12 +56,12 @@ fn touch(hw: &HeadlessWindow, x: f32, y: f32, hold: Duration) {
     w.dispatch_event(WindowEvent::PointerExited);
 }
 
-/// A finger on the touchscreen at (540, `y`), as the Wayland backend reports it: Slint scrolls a
+/// A finger on the touchscreen at (`x`, `y`), as the Wayland backend reports it: Slint scrolls a
 /// ScrollView by dragging only for touch, not for a mouse.
-fn finger(hw: &HeadlessWindow, phase: TouchPhase, y: f32) {
+fn finger(hw: &HeadlessWindow, phase: TouchPhase, x: f32, y: f32) {
     let event = InternalEvent::Touch {
         id: 0,
-        position: LogicalPoint::new(540.0, y),
+        position: LogicalPoint::new(x, y),
         phase,
         event_time: None,
         history: TouchHistory::default(),
@@ -133,12 +133,12 @@ fn every_screen_at_1080_by_1920() {
     if let Some(index) = app.pieces().iter().position(|p| p.path.to_string_lossy().contains("arabesque")) {
         app.open_piece(index);
         hw.frame();
-        finger(&hw, TouchPhase::Started, 1400.0);
+        finger(&hw, TouchPhase::Started, 540.0, 1400.0);
         for i in 1..=20 {
             hw.advance(Duration::from_millis(16));
-            finger(&hw, TouchPhase::Moved, 1400.0 - 30.0 * i as f32);
+            finger(&hw, TouchPhase::Moved, 540.0, 1400.0 - 30.0 * i as f32);
         }
-        finger(&hw, TouchPhase::Ended, 800.0);
+        finger(&hw, TouchPhase::Ended, 540.0, 800.0);
         hw.advance(Duration::from_millis(1000));
         assert!(app.ui.get_viewport_y() < -100.0, "the drag scrolled: {}", app.ui.get_viewport_y());
         let position = app.controller.borrow().loaded.as_ref().unwrap().session.current_position;
@@ -170,15 +170,46 @@ fn every_screen_at_1080_by_1920() {
     assert_eq!(position(&app), bar_start(3), "the tap moved the cursor to bar 4");
     app.ui.invoke_to_start_clicked();
     assert_eq!(position(&app), 0, "⏮ is back at the start");
-    // Loop: tap the first bar, then the last, on the score itself
+    // Loop: the score greys out and a banner says what to do
+    let bars = app.bar_rects().len();
     app.ui.invoke_loop_clicked();
     assert_eq!(app.ui.get_state_text(), "Tap the first bar");
     assert!(app.ui.get_choosing_loop());
+    assert_eq!(app.greys().len(), bars, "every bar greyed");
+    assert!(app.ui.get_loop_hint().starts_with("Tap the loop's first bar"));
+    save(&hw, "loop-choose.png");
+    // hold bar 1 for a moment, then drag to bar 4 and lift
+    let (x0, y0) = bar_centre(0);
+    let (x3, y3) = bar_centre(3);
+    finger(&hw, TouchPhase::Started, x0, y0);
+    hw.advance(Duration::from_millis(600));
+    for i in 1..=10 {
+        let t = i as f32 / 10.0;
+        finger(&hw, TouchPhase::Moved, x0 + (x3 - x0) * t, y0 + (y3 - y0) * t);
+        hw.advance(Duration::from_millis(16));
+    }
+    assert_eq!(app.loop_choice(), Some(LoopChoice::Last(0)));
+    assert_eq!(app.ui.get_loop_hint(), "Bars 1–4: lift your finger to loop them.");
+    assert_eq!((app.bands().len(), app.greys().len()), (4, bars - 4), "bars 1-4 shown, the rest grey");
+    save(&hw, "loop-drag.png");
+    finger(&hw, TouchPhase::Ended, x3, y3);
+    assert_eq!(app.controller.borrow().loaded.as_ref().unwrap().loop_bars, Some((0, 3)), "the drag set bars 1-4");
+    assert_eq!(app.ui.get_loop_hint(), "");
+    assert_eq!(app.greys().len(), bars - 4, "the rest stays grey while the loop is set");
+    save(&hw, "loop-set.png");
+    app.ui.invoke_loop_clicked();
+    assert!(app.greys().is_empty(), "Loop again clears it");
+
+    // or tap the first bar, then the last
+    app.ui.invoke_loop_clicked();
     save(&hw, "loop-tap-first.png");
     let (x, y) = bar_centre(1);
     touch(&hw, x, y, Duration::from_millis(30));
     assert_eq!(app.loop_choice(), Some(LoopChoice::Last(1)), "the tap picked bar 2");
     assert_eq!(app.ui.get_state_text(), "Tap the last bar");
+    assert!(app.ui.get_loop_hint().starts_with("Bar 2 is the first."));
+    assert_eq!((app.bands().len(), app.greys().len()), (1, bars - 1));
+    save(&hw, "loop-tap-last.png");
     let (x, y) = bar_centre(2);
     touch(&hw, x, y, Duration::from_millis(30));
     assert_eq!(app.controller.borrow().loaded.as_ref().unwrap().loop_bars, Some((1, 2)));

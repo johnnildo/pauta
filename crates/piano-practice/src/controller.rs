@@ -46,6 +46,9 @@ pub enum Action {
     /// A bar of the score was tapped: its index in `Loaded::measure_starts`. Picks a loop bar
     /// while a loop is being chosen, else moves the cursor to the bar's start.
     TapBar(usize),
+    /// While a loop's last bar is being chosen, the bar under a dragging finger: shown as the
+    /// loop's end until the finger lifts (then a `TapBar`).
+    ReachBar(usize),
 }
 
 /// Choosing a loop's bars on the score.
@@ -69,6 +72,8 @@ pub struct Loaded {
     /// The looped bars, first and last, as indices in `measure_starts`.
     pub loop_bars: Option<(usize, usize)>,
     pub loop_choice: Option<LoopChoice>,
+    /// The bar under a dragging finger while the last bar is chosen ([`Action::ReachBar`]).
+    pub loop_reach: Option<usize>,
     flats: bool,
 }
 
@@ -132,10 +137,56 @@ impl Loaded {
             .map(|(bar, _)| bar)
     }
 
-    /// The boxes of the looped bars, to shade: page and box in page px.
+    /// The bars shown as the loop, first and last: the loop set, or the one being chosen (from
+    /// its first bar to the one under the finger).
+    pub fn shown_loop(&self) -> Option<(usize, usize)> {
+        match self.loop_choice {
+            Some(LoopChoice::Last(first)) => {
+                let to = self.loop_reach.unwrap_or(first);
+                Some((first.min(to), first.max(to)))
+            }
+            Some(LoopChoice::First) => None,
+            None => self.loop_bars,
+        }
+    }
+
+    /// The boxes of the bars shown as the loop, to shade: page and box in page px.
     pub fn loop_boxes(&self) -> Vec<(usize, Rect)> {
-        let Some((first, last)) = self.loop_bars else { return Vec::new() };
+        let Some((first, last)) = self.shown_loop() else { return Vec::new() };
         self.bar_boxes().into_iter().filter(|&(bar, _, _)| bar >= first && bar <= last).map(|(_, p, r)| (p, r)).collect()
+    }
+
+    /// Each bar's box stretched up and down to halfway to the lines above and below
+    /// ([`BAR_TAP_MARGIN`] past a page's first and last line), so notes off the staves fall in it.
+    pub fn bar_regions(&self) -> Vec<(usize, usize, Rect)> {
+        let boxes = self.bar_boxes();
+        let mut lines: Vec<(usize, f64, f64)> = boxes.iter().map(|&(_, p, r)| (p, r.y, r.y + r.height)).collect();
+        lines.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        lines.dedup_by(|a, b| a.0 == b.0 && (a.1 - b.1).abs() < 1.0);
+        boxes
+            .into_iter()
+            .map(|(bar, page, r)| {
+                let i = lines.iter().position(|l| l.0 == page && (l.1 - r.y).abs() < 1.0);
+                let above = i.and_then(|i| i.checked_sub(1)).map(|j| lines[j]).filter(|l| l.0 == page);
+                let below = i.and_then(|i| lines.get(i + 1)).filter(|l| l.0 == page);
+                let top = above.map_or(r.y - BAR_TAP_MARGIN, |l| (l.2 + r.y) / 2.0);
+                let bottom = below.map_or(r.y + r.height + BAR_TAP_MARGIN, |l| (r.y + r.height + l.1) / 2.0);
+                (bar, page, Rect { y: top, height: bottom - top, ..r })
+            })
+            .collect()
+    }
+
+    /// While a loop is chosen or set, the bars outside it, to grey out: page and region in page px.
+    pub fn greyed_regions(&self) -> Vec<(usize, Rect)> {
+        if self.loop_choice.is_none() && self.loop_bars.is_none() {
+            return Vec::new();
+        }
+        let shown = self.shown_loop();
+        self.bar_regions()
+            .into_iter()
+            .filter(|&(bar, _, _)| !shown.is_some_and(|(first, last)| bar >= first && bar <= last))
+            .map(|(_, p, r)| (p, r))
+            .collect()
     }
 
     fn set_loop(&mut self, first: usize, last: usize) {
@@ -263,6 +314,8 @@ pub struct ViewState {
     pub result_is_wrong: bool,
     /// The Loop button is tinted: a loop is being chosen or is set.
     pub loop_active: bool,
+    /// What to do next while a loop is chosen, over the score; empty otherwise.
+    pub loop_hint: String,
 }
 
 pub struct Controller {
@@ -322,6 +375,7 @@ impl Controller {
                 measure_indices,
                 loop_bars: None,
                 loop_choice: None,
+                loop_reach: None,
                 flats,
             })
         })();
@@ -389,6 +443,7 @@ impl Controller {
         let Some(l) = &mut self.loaded else { return };
         match action {
             Action::Loop => {
+                l.loop_reach = None;
                 if l.loop_choice.take().is_some() {
                     debug_log::line("[app] Loop: choice given up");
                 } else if l.loop_bars.take().is_some() {
@@ -409,6 +464,7 @@ impl Controller {
                     }
                     Some(LoopChoice::Last(first)) => {
                         l.loop_choice = None;
+                        l.loop_reach = None;
                         l.set_loop(first, bar);
                         self.run.spoil();
                     }
@@ -423,6 +479,13 @@ impl Controller {
                     }
                 }
                 self.collect();
+                return;
+            }
+            Action::ReachBar(bar) => {
+                if matches!(l.loop_choice, Some(LoopChoice::Last(_))) && l.loop_reach != Some(bar) {
+                    l.loop_reach = Some(bar);
+                    self.collect();
+                }
                 return;
             }
             _ => {}
@@ -464,7 +527,7 @@ impl Controller {
             Action::PreviousMeasure => Some(s.score_mut().measure_start_position(position, Direction::Prev)),
             Action::NextMeasure => Some(s.score_mut().measure_start_position(position, Direction::Next)),
             Action::GoToMeasure(_) => Some(goto),
-            Action::Loop | Action::TapBar(_) => None,
+            Action::Loop | Action::TapBar(_) | Action::ReachBar(_) => None,
         };
         if let Some(to) = target {
             debug_log::line(&format!("[app] {action:?}: to position {}", to + 1));
@@ -659,6 +722,18 @@ impl Controller {
                 PracticeStatus::Complete => format!("Complete · {} right, {} wrong", s.correct_count, s.incorrect_count),
             },
         };
+        let loop_hint = match (l.loop_choice, l.loop_reach) {
+            (Some(LoopChoice::First), _) => {
+                "Tap the loop's first bar, then its last.\nOr hold a bar for a moment, then drag.".to_string()
+            }
+            (Some(LoopChoice::Last(first)), None) => {
+                format!("Bar {} is the first. Now tap the last bar\n(the same bar again for this bar alone).", number(first))
+            }
+            (Some(LoopChoice::Last(first)), Some(to)) => {
+                format!("Bars {}–{}: lift your finger to loop them.", number(first.min(to)), number(first.max(to)))
+            }
+            (None, _) => String::new(),
+        };
         let name = l.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         ViewState {
             title: format!("{name} — Piano practice"),
@@ -670,6 +745,7 @@ impl Controller {
             result: self.result.clone(),
             result_is_wrong: self.result_is_wrong,
             loop_active: l.loop_choice.is_some() || l.loop_bars.is_some(),
+            loop_hint,
         }
     }
 }
