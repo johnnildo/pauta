@@ -724,7 +724,7 @@ impl Controller {
         };
         let loop_hint = match (l.loop_choice, l.loop_reach) {
             (Some(LoopChoice::First), _) => {
-                "Tap the loop's first bar, then its last.\nOr hold a bar for a moment, then drag.".to_string()
+                "Tap the loop's first bar, then its last.\nOr hold a bar to loop it alone, or hold and drag.".to_string()
             }
             (Some(LoopChoice::Last(first)), None) => {
                 format!("Bar {} is the first. Now tap the last bar\n(the same bar again for this bar alone).", number(first))

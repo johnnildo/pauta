@@ -200,6 +200,17 @@ fn every_screen_at_1080_by_1920() {
     app.ui.invoke_loop_clicked();
     assert!(app.greys().is_empty(), "Loop again clears it");
 
+    // hold one bar and lift: that bar alone
+    app.ui.invoke_loop_clicked();
+    let (x, y) = bar_centre(4);
+    finger(&hw, TouchPhase::Started, x, y);
+    hw.advance(Duration::from_millis(700));
+    finger(&hw, TouchPhase::Ended, x, y);
+    assert_eq!(app.controller.borrow().loaded.as_ref().unwrap().loop_bars, Some((4, 4)), "held bar 5 loops alone");
+    assert_eq!(app.ui.get_state_text(), "Loop bar 5");
+    save(&hw, "loop-one-bar.png");
+    app.ui.invoke_loop_clicked();
+
     // or tap the first bar, then the last
     app.ui.invoke_loop_clicked();
     save(&hw, "loop-tap-first.png");

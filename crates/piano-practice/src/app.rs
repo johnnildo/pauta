@@ -11,7 +11,7 @@
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use pauta_viewer::pages::{PageTiles, container_width_for};
 use slint::{Image, Model, ModelRc, Timer, TimerMode, VecModel};
@@ -873,6 +873,9 @@ const RESIZE_DEBOUNCE: Duration = Duration::from_millis(250);
 const MIDI_POLL: Duration = Duration::from_secs(1);
 /// Space around the looped bars' staves in the band, page px.
 const BAND_MARGIN: f64 = 14.0;
+/// A press this long on a loop's first bar loops that bar alone. The ScrollView hands the press
+/// on 100 ms after the finger lands, so this is about half a second of holding.
+const HOLD: Duration = Duration::from_millis(400);
 /// Room left above the cursor's line when the page turns, for notes above the staves, px.
 const ABOVE_LINE: f64 = 100.0;
 /// Room wanted below the next line's staves before it counts as shown, px.
@@ -905,6 +908,7 @@ pub struct App {
     grey_model: Rc<VecModel<BandData>>,
     /// The bar a finger went down on, and whether it has dragged off it since.
     press_bar: Cell<Option<usize>>,
+    pressed_at: Cell<Option<Instant>>,
     dragged: Cell<bool>,
     library: Library,
     progress: RefCell<Progress>,
@@ -947,6 +951,7 @@ impl App {
             band_model: Rc::new(VecModel::default()),
             grey_model: Rc::new(VecModel::default()),
             press_bar: Cell::new(None),
+            pressed_at: Cell::new(None),
             dragged: Cell::new(false),
             library,
             progress: RefCell::new(progress),
@@ -1332,7 +1337,11 @@ impl App {
             }
             return;
         }
-        if let Some(bar) = self.bar_under(x, y) {
+        let Some(bar) = self.bar_under(x, y) else { return };
+        let held = self.pressed_at.take().is_some_and(|at| at.elapsed() >= HOLD);
+        self.action(Action::TapBar(bar));
+        if held && self.press_bar.get() == Some(bar) && self.loop_choice() == Some(LoopChoice::Last(bar)) {
+            // held on the first bar: the loop is that bar alone
             self.action(Action::TapBar(bar));
         }
     }
@@ -1340,6 +1349,7 @@ impl App {
     /// A finger down on the score at (`x`, `y`) in the document.
     pub fn press_score(&self, x: f64, y: f64) {
         self.press_bar.set(self.bar_under(x, y));
+        self.pressed_at.set(Some(Instant::now()));
         self.dragged.set(false);
     }
 
