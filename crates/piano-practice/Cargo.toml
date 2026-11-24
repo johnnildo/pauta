@@ -19,3 +19,7 @@ rfd = { version = "0.16", default-features = false, features = ["xdg-portal", "a
 serde_json = "1"
 # Local dates for "practised yesterday"; already in the tree through Slint.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
+[dev-dependencies]
+# touch events for the window tests (not public API, hence the exact version)
+i-slint-core = "=1.19.0"

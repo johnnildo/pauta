@@ -35,6 +35,9 @@ pub enum Action {
     NextPosition,
     PreviousMeasure,
     NextMeasure,
+    /// Back to the first bar: moves the cursor there when stopped, starts again from it while
+    /// practising.
+    ToStart,
     /// The measure with this printed number (a pickup is 0).
     GoToMeasure(i64),
     /// The Loop button: choose a loop (tap its first and last bar), or clear the loop set, or
@@ -400,7 +403,10 @@ impl Controller {
             }
             Action::TapBar(bar) => {
                 match l.loop_choice {
-                    Some(LoopChoice::First) => l.loop_choice = Some(LoopChoice::Last(bar)),
+                    Some(LoopChoice::First) => {
+                        debug_log::line(&format!("[app] Loop: first bar {}", l.measure_numbers.get(bar).copied().unwrap_or(0)));
+                        l.loop_choice = Some(LoopChoice::Last(bar));
+                    }
                     Some(LoopChoice::Last(first)) => {
                         l.loop_choice = None;
                         l.set_loop(first, bar);
@@ -443,7 +449,8 @@ impl Controller {
                 self.last_correct = 0;
                 None
             }
-            Action::Restart => {
+            Action::ToStart if !waiting => Some(0),
+            Action::Restart | Action::ToStart => {
                 debug_log::line("[app] Restart");
                 s.start();
                 self.run.begin(s.loop_range().is_none());

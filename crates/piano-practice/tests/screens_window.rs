@@ -16,6 +16,9 @@ use piano_practice::controller::{Controller, LoopChoice};
 use piano_practice::library::Library;
 use piano_practice::midi::MidiSink;
 use piano_practice::practice_session::{PracticeStatus, SessionOptions};
+use i_slint_core::input::{TouchHistory, TouchPhase};
+use i_slint_core::lengths::LogicalPoint;
+use i_slint_core::platform::InternalEvent;
 use pauta_viewer::headless::HeadlessWindow;
 use slint::{Model, Rgb8Pixel};
 use slint::platform::{PointerEventButton, WindowEvent};
@@ -51,6 +54,19 @@ fn touch(hw: &HeadlessWindow, x: f32, y: f32, hold: Duration) {
     hw.advance(hold);
     w.dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
     w.dispatch_event(WindowEvent::PointerExited);
+}
+
+/// A finger on the touchscreen at (540, `y`), as the Wayland backend reports it: Slint scrolls a
+/// ScrollView by dragging only for touch, not for a mouse.
+fn finger(hw: &HeadlessWindow, phase: TouchPhase, y: f32) {
+    let event = InternalEvent::Touch {
+        id: 0,
+        position: LogicalPoint::new(540.0, y),
+        phase,
+        event_time: None,
+        history: TouchHistory::default(),
+    };
+    hw.window().dispatch_event(WindowEvent::internal(event));
 }
 
 fn save(hw: &HeadlessWindow, name: &str) -> Vec<Rgb8Pixel> {
@@ -113,6 +129,23 @@ fn every_screen_at_1080_by_1920() {
     save(&hw, "remove-confirm.png");
     app.ui.set_confirm_visible(false);
 
+    // a drag on a long score scrolls it and moves no cursor (the score takes taps too)
+    if let Some(index) = app.pieces().iter().position(|p| p.path.to_string_lossy().contains("arabesque")) {
+        app.open_piece(index);
+        hw.frame();
+        finger(&hw, TouchPhase::Started, 1400.0);
+        for i in 1..=20 {
+            hw.advance(Duration::from_millis(16));
+            finger(&hw, TouchPhase::Moved, 1400.0 - 30.0 * i as f32);
+        }
+        finger(&hw, TouchPhase::Ended, 800.0);
+        hw.advance(Duration::from_millis(1000));
+        assert!(app.ui.get_viewport_y() < -100.0, "the drag scrolled: {}", app.ui.get_viewport_y());
+        let position = app.controller.borrow().loaded.as_ref().unwrap().session.current_position;
+        assert_eq!(position, 0, "the drag moved no cursor");
+        app.ui.invoke_library_clicked();
+    }
+
     // the practice view: a piece with more than three bars (Chopin's prelude 20 when there)
     let pieces = app.pieces();
     let index = pieces
@@ -123,17 +156,25 @@ fn every_screen_at_1080_by_1920() {
     assert_eq!(app.screen(), Screen::Practice);
     hw.frame();
 
-    // Loop: tap the first bar, then the last, on the score itself
-    app.ui.invoke_loop_clicked();
-    assert_eq!(app.ui.get_state_text(), "Tap the first bar");
-    assert!(app.ui.get_choosing_loop());
-    save(&hw, "loop-tap-first.png");
+    // a tap on a bar moves the cursor to it; ⏮ goes back to the first
     let bar_centre = |bar: usize| -> (f32, f32) {
         let r = app.bar_rects().into_iter().find(|b| b.0 == bar).expect("bar drawn").1;
         // in the window: below the 112 px toolbar, the pages centred, the view scrolled
         let left = ((app.ui.get_visible_width() - app.ui.get_content_width()) / 2.0).max(0.0);
         (left + r.x + r.width / 2.0, 112.0 + r.y + r.height / 2.0 + app.ui.get_viewport_y())
     };
+    let position = |app: &App| app.controller.borrow().loaded.as_ref().unwrap().session.current_position;
+    let bar_start = |bar: usize| app.controller.borrow().loaded.as_ref().unwrap().measure_starts[bar];
+    let (x, y) = bar_centre(3);
+    touch(&hw, x, y, Duration::from_millis(30));
+    assert_eq!(position(&app), bar_start(3), "the tap moved the cursor to bar 4");
+    app.ui.invoke_to_start_clicked();
+    assert_eq!(position(&app), 0, "⏮ is back at the start");
+    // Loop: tap the first bar, then the last, on the score itself
+    app.ui.invoke_loop_clicked();
+    assert_eq!(app.ui.get_state_text(), "Tap the first bar");
+    assert!(app.ui.get_choosing_loop());
+    save(&hw, "loop-tap-first.png");
     let (x, y) = bar_centre(1);
     touch(&hw, x, y, Duration::from_millis(30));
     assert_eq!(app.loop_choice(), Some(LoopChoice::Last(1)), "the tap picked bar 2");

@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
-use pauta_viewer::pages::{PageTiles, container_width_for, scroll_target};
+use pauta_viewer::pages::{PageTiles, container_width_for};
 use slint::{Image, Model, ModelRc, Timer, TimerMode, VecModel};
 
 use crate::controller::{Action, Controller, LoopChoice};
@@ -62,6 +62,7 @@ slint::slint! {
         out property <string> next: "M9 5 L16 12 L9 19";
         out property <string> play: "M7 4 L20 12 L7 20 Z";
         out property <string> stop: "M6 6 L18 6 L18 18 L6 18 Z";
+        out property <string> first: "M6 5 L6 19 M18 5 L11 12 L18 19";
         out property <string> loop: "M4 12 L4 9 Q4 6 7 6 L19 6 M16 3 L19 6 L16 9 M20 12 L20 15 Q20 18 17 18 L5 18 M8 21 L5 18 L8 15";
         out property <string> import: "M12 4 L12 15 M7 10 L12 15 L17 10 M5 20 L19 20";
         out property <string> piece: "M9 18 L9 5 L19 3 L19 16 M9 18 Q9 21 6 21 Q3 21 3 18 Q3 15 6 15 Q9 15 9 18 M19 16 Q19 19 16 19 Q13 19 13 16 Q13 13 16 13 Q19 13 19 16";
@@ -355,6 +356,7 @@ slint::slint! {
         callback piece-clicked(int);
         callback remove-confirmed(int);
         callback start-clicked();
+        callback to-start-clicked();
         callback previous-measure-clicked();
         callback next-measure-clicked();
         callback loop-clicked();
@@ -391,6 +393,12 @@ slint::slint! {
                         enabled: root.can-start;
                         horizontal-stretch: 1.4;
                         clicked => { root.start-clicked(); }
+                    }
+                    Button {
+                        icon: Icons.first;
+                        enabled: root.can-navigate;
+                        horizontal-stretch: 0;
+                        clicked => { root.to-start-clicked(); }
                     }
                     Button {
                         text: "Bar";
@@ -468,8 +476,10 @@ slint::slint! {
                             // OSMD's default cursor colour, #33e02f at half opacity
                             background: #33e02f80;
                         }
-                        // choosing a loop: a tap picks a bar (otherwise touch scrolls)
-                        if root.choosing-loop: TouchArea {
+                        // a tap on a bar: the cursor goes there, or it is a loop's first or last
+                        // bar; a drag still scrolls (the ScrollView holds a press back until it
+                        // knows which)
+                        TouchArea {
                             x: 0px;
                             y: 0px;
                             width: view.content-width;
@@ -823,6 +833,24 @@ const RESIZE_DEBOUNCE: Duration = Duration::from_millis(250);
 const MIDI_POLL: Duration = Duration::from_secs(1);
 /// Space around the looped bars' staves in the band, page px.
 const BAND_MARGIN: f64 = 14.0;
+/// Room left above the cursor's line when the page turns, for notes above the staves, px.
+const ABOVE_LINE: f64 = 100.0;
+/// Room wanted below the next line's staves before it counts as shown, px.
+const BELOW_LINE: f64 = 40.0;
+
+/// Where to scroll as the cursor moves (document px), or `None` to stay: when the next line is
+/// not wholly in view, the cursor's line goes to the top, so the line being played stays shown
+/// while the next comes in; when the cursor is out of view, its line goes to the top too.
+fn page_turn(top: f64, height: f64, content: f64, line_top: f64, line_bottom: f64, next_bottom: Option<f64>) -> Option<f64> {
+    let target = (line_top - ABOVE_LINE).min(content - height).max(0.0);
+    let out_of_view = line_top < top || line_bottom > top + height;
+    let next_hidden = next_bottom.is_some_and(|b| b + BELOW_LINE > top + height);
+    if out_of_view && (target - top).abs() >= 1.0 || next_hidden && target > top + 1.0 {
+        Some(target)
+    } else {
+        None
+    }
+}
 
 /// The window, the controller behind it, and the page images.
 pub struct App {
@@ -940,6 +968,7 @@ impl App {
             }
         };
         app.ui.on_start_clicked(wire(Action::StartStop));
+        app.ui.on_to_start_clicked(wire(Action::ToStart));
         app.ui.on_previous_measure_clicked(wire(Action::PreviousMeasure));
         app.ui.on_next_measure_clicked(wire(Action::NextMeasure));
         app.ui.on_loop_clicked(wire(Action::Loop));
@@ -1543,7 +1572,16 @@ impl App {
         let (top, height) = self.view();
         let Some(cursor) = self.cursor_rect() else { return };
         let content = self.pages.borrow().as_ref().map_or(0.0, |p| p.content_size().1);
-        if let Some(target) = scroll_target(top, height, content, cursor.y) {
+        let cursor_bottom = (cursor.y + cursor.height) as f32;
+        // the next line: the bars that start below the cursor's line, the highest of them
+        let next_line = self
+            .bar_rects()
+            .into_iter()
+            .map(|(_, r)| r)
+            .filter(|r| r.y > cursor_bottom)
+            .min_by(|a, b| a.y.total_cmp(&b.y))
+            .map(|r| (r.y + r.height) as f64);
+        if let Some(target) = page_turn(top, height, content, cursor.y, cursor.y + cursor.height, next_line) {
             self.ui.set_viewport_y(-target as f32);
         }
     }
@@ -1628,4 +1666,23 @@ fn tile_data(p: &PageTiles, i: usize) -> TileData {
     let r = p.tile_rect(i);
     let image = p.tiles()[i].image.clone().map(Image::from_rgba8).unwrap_or_default();
     TileData { x: r.x as f32, y: r.y as f32, width: r.width as f32, height: r.height as f32, image }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::page_turn;
+
+    #[test]
+    fn the_page_turns_with_the_line_being_played_kept_at_the_top() {
+        // a view 1000 px tall over 5000 px of lines 200 px tall, 300 px apart
+        let turn = |top, line: f64| page_turn(top, 1000.0, 5000.0, line, line + 200.0, Some(line + 500.0));
+        assert_eq!(turn(0.0, 100.0), None, "the next line is in view");
+        assert_eq!(turn(0.0, 400.0), None);
+        assert_eq!(turn(0.0, 700.0), Some(600.0), "the next line is not: this one goes to the top");
+        assert_eq!(turn(600.0, 700.0), None, "and stays put");
+        assert_eq!(turn(600.0, 100.0), Some(0.0), "a jump back above the view");
+        assert_eq!(turn(0.0, 2500.0), Some(2400.0), "a jump below it");
+        assert_eq!(turn(4000.0, 4700.0), None, "no further than the end");
+        assert_eq!(page_turn(0.0, 1000.0, 5000.0, 700.0, 900.0, None), None, "the last line");
+    }
 }
