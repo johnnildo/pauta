@@ -6,6 +6,8 @@ practice app built on it. *Pauta* is Portuguese for the musical staff.
 
 Work in progress, for my own use. Not affiliated with PhonicScore or the VexFlow project.
 
+Built with heavy help from an AI coding assistant (Claude), under my direction and review.
+
 ## Crates
 
 | Crate | What it is | Licence |
