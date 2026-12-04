@@ -3484,6 +3484,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "dirs",
+ "i-slint-core",
  "indexmap",
  "midir",
  "pauta",

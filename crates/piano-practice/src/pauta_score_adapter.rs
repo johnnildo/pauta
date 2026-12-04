@@ -27,6 +27,9 @@ pub enum MarkKind {
     Wrong,
 }
 
+/// A filled notehead's width over its height, as pauta draws it.
+const FILLED_HEAD_ASPECT: f64 = 1.21;
+
 pub struct PautaScoreAdapter {
     score: Score,
     scroll_requested: bool,
@@ -108,8 +111,11 @@ impl PautaScoreAdapter {
                 self.greens.shift_remove(&key);
             } else {
                 let h = b.head;
-                // a pixel more all round covers the slanted head's tips
-                let rect = Rect { x: h.x * zoom - 1.0, y: h.y * zoom - 1.0, width: h.width * zoom + 2.0, height: h.height * zoom + 2.0 };
+                // every green the size of a filled head (whole notes' heads are 1.44 times as
+                // wide), centred; a pixel more all round covers the slanted head's tips
+                let width = h.width.min(h.height * FILLED_HEAD_ASPECT);
+                let x = h.x + (h.width - width) / 2.0;
+                let rect = Rect { x: x * zoom - 1.0, y: h.y * zoom - 1.0, width: width * zoom + 2.0, height: h.height * zoom + 2.0 };
                 self.greens.insert(key, (Mark { page: b.page, rect, kind: MarkKind::Green }, at));
             }
             self.marks_changed = true;

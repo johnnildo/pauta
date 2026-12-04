@@ -535,3 +535,28 @@ fn a_full_run_is_timed_and_counted_and_a_skipped_bar_is_not() {
     assert!(!outcomes.iter().any(|o| matches!(o, RunOutcome::Full { .. })), "{outcomes:?}");
     assert!(!r.c.run_clock().unwrap().full);
 }
+
+#[test]
+fn green_marks_are_one_size_whatever_the_note() {
+    // Moonlight bar 9 opens with whole notes in the left hand, whose heads are wider
+    let Some(path) = dirs_home()
+        .map(|h| h.join("Documents/piano-scores/library/beethoven-sonata-op27-no2-mvt1-moonlight.musicxml"))
+        .filter(|p| p.exists())
+    else {
+        eprintln!("skipped: no Moonlight sonata in the library");
+        return;
+    };
+    let mut r = rig_at(&path);
+    r.c.action(Action::GoToMeasure(9));
+    r.c.action(Action::StartStop);
+    for _ in 0..3 {
+        let expected = r.expected();
+        r.chord(&expected);
+        r.settle();
+        r.release(&expected);
+    }
+    let greens: Vec<_> = r.c.marks().into_iter().filter(|m| m.kind == MarkKind::Green).collect();
+    assert!(greens.len() >= 4, "{greens:?}");
+    let widths: Vec<f64> = greens.iter().map(|m| m.rect.width).collect();
+    assert!(widths.iter().all(|w| (w - widths[0]).abs() < 0.5), "one width: {widths:?}");
+}
